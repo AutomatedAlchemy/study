@@ -1178,7 +1178,7 @@ Dieser Lauf ist unbeaufsichtigt. Niemand antwortet im Chat. Diese Regeln gelten 
 {"termine": [{"termin": "<id>", "aktion": "gebaut" | "angehaengt" | "geaendert" | "uebersprungen" | "karten", "grund": "<nur bei uebersprungen>",
   "tab_id": "<id>", "bloecke": {"<Name>": "<Block-Id>"}, "thema": "<kurz>", "thema_quelle": "vermutet" | "folien" | "notizen" | "session",
   "dateien": ["<Datei>"], "schluessel": ["<Antwort je Selbstcheck-Aufgabe>"],
-  "bild": "Bild: <Entscheidung und Grund>", "karten": [<1-2 Karten>], "vorschau": "<ein Satz>",
+  "bild": "Bild: <Entscheidung und Grund>", "karten": [<1-2 Karten>], "vorschau": "<ein Satz, höchstens 200 Zeichen>",
   "spiele": [<3-5 Karten, nur wenn der Auftrag Spiele verlangt>]}]}
 Bei „uebersprungen“ reichen termin, aktion und grund. Bei „angehaengt“ ohne neue Selbstcheck-Aufgabe ist schluessel eine leere Liste. Bei „karten“ (der Auftrag verlangt nur Spiele, nichts am Board) reichen termin, aktion und spiele. `bloecke` nennt die Block-Ids, die du angelegt hast (Notizfelder, „Heute vermutlich“, Selbstcheck), für spätere Läufe.
 Eine Karte: {"thema": "<Kürzel>", "front": "<höchstens 300 Zeichen>", "input": {"widget": "radio" | "select" | "number", "options": [...nur bei radio/select]}, "answer": <genauer Optionstext oder Zahl>, "back": "<höchstens 3 Sätze>"}
@@ -1602,8 +1602,13 @@ def validate_result(data, expected_ids, min_cards: int = 1, cards_only=()) -> li
         for key in ("tab_id", "thema", "vorschau"):
             if not isinstance(item.get(key), str) or not item[key].strip():
                 errs.append(f"{where}: {key} fehlt")
-        if isinstance(item.get("vorschau"), str) and ("\n" in item["vorschau"].strip() or len(item["vorschau"]) > 200):
-            errs.append(f"{where}: vorschau ist nicht ein kurzer Satz")
+        if isinstance(item.get("vorschau"), str):
+            # A long or wrapped preview line used to fail the run after its board writes (2026-11-28):
+            # put it on one line and cut it at a word instead.
+            line = " ".join(item["vorschau"].split())
+            if len(line) > 200:
+                line = line[:199].rsplit(" ", 1)[0].rstrip(",;:") + "…"
+            item["vorschau"] = line
         if item.get("thema_quelle") not in (None, "vermutet", "folien", "notizen", "session"):
             errs.append(f"{where}: thema_quelle ungültig")
         keys = item.get("schluessel")

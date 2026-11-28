@@ -257,6 +257,11 @@ def test_validate_result():
         assert wv.validate_result({"termine": [item]}, ["x"]) == []
         assert wv.validate_result({"termine": [dict(item, aktion="gebaut")]}, ["x"])
     assert wv.validate_result({"termine": [dict(good_item(), aktion="angehaengt", schluessel=[""])]}, ["x"])
+    long = dict(good_item(), vorschau="Heute geht es um\nPassivfilme " + "und Lochfraß " * 30)
+    assert wv.validate_result({"termine": [long]}, ["x"]) == []     # shortened, not rejected
+    assert "\n" not in long["vorschau"] and len(long["vorschau"]) <= 200 and long["vorschau"].endswith("…")
+    blank = dict(good_item(), vorschau=" \n ")
+    assert wv.validate_result({"termine": [blank]}, ["x"])
     bad = good_item(); bad["karten"] = []
     assert wv.validate_result({"termine": [bad]}, ["x"])
     assert wv.validate_result({"termine": [bad]}, ["x"], min_cards=0) == []
