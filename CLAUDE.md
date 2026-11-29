@@ -681,6 +681,13 @@ without a person. Invariants:
   `beleg`, or with fewer than 3 options. `build_muster_file` is the only writer that keeps `muster`. The state keeps the
   Beleg references (`abgedeckt`) so the next run does not repeat them. A run with only bad cards writes no state and
   counts as failed, so the next run tries again.
+- **feedkit steps (`morgen`, registry list `schritte`; 2026-11-29, owner's decision of 2026-11-26):** the morning run owns
+  the order of the Nachschub lecture prep; the code stays in the private feedkit. `_wv_run_steps` runs each `Step`
+  (`name`, `befehl`, `timeout_s`, `zaehlt`; `parse_steps`) under `timeout --kill-after=STEP_KILL_GRACE_S`, cwd `/`,
+  output to the unit's journal, before `_wv_plans`: feedkit's `job.py` moves the slide pick in its `state.json` on and
+  the plans read that pick. Log lines `schritt <name>: ...`. Only a step with `zaehlt` (job.py) adds to `failed`; a
+  missing program is skipped. Not with `--termin`; `--dry-run` prints the command lines. The morgen unit has
+  `TimeoutStartSec=14400` for them.
 - Not built yet: the evening job reading `woche-<KW>.json`, timer installation, PDF text cache.
 
 ## Gotchas

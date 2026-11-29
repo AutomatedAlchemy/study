@@ -9,4 +9,6 @@ Type=oneshot
 # the environment file, which is outside the synced tree and has mode 600.
 EnvironmentFile=@ENGINE_ENV_FILE@
 ExecStart=/usr/bin/flock -n @LOCK_FILE@ @PYTHON@ @STUDY_DIR@/main.py --engine @ENGINE@ --wochenvorbereitung morgen
-TimeoutStartSec=3600
+# 3600 s for its own runs plus the feedkit steps of the registry key `schritte` (sum of their timeouts and kill
+# graces, 9820 s with the steps of 2026-11-29).
+TimeoutStartSec=14400

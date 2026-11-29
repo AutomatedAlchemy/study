@@ -3623,6 +3623,35 @@ def _wv_store_item(cfg, p, item, phase, now, states, feed) -> bool:
     return not no_games
 
 
+def _wv_run_steps(cfg: "wv.Config", now: datetime, dry_run: bool, run=subprocess.run) -> int:
+    """The morning run's feedkit steps (registry `schritte`), in order, before its own planning: job.py moves the
+    feedkit's slide pick on, and the plans read that pick. Output goes to this unit's journal. Returns the number
+    of failed steps that count (`zaehlt`); a failed step never stops a later one."""
+    failed = 0
+    for step in cfg.schritte:
+        argv = wv.step_argv(step, now.date())
+        if dry_run:
+            print(f"Schritt {step.name} (geplant, {step.timeout_s} s{', zählt' if step.zaehlt else ''}): {' '.join(argv)}")
+            continue
+        if shutil.which(argv[3]) is None and not os.access(argv[3], os.X_OK):
+            _wv_log(f"schritt {step.name}: {argv[3]} fehlt, übersprungen")
+            failed += step.zaehlt
+            continue
+        start = datetime.now()
+        try:
+            rc = run(argv, cwd="/", stdin=subprocess.DEVNULL).returncode
+        except OSError as exc:
+            rc = f"{type(exc).__name__}"
+        secs = int((datetime.now() - start).total_seconds())
+        if rc == 0:
+            _wv_log(f"schritt {step.name}: ok, {secs} s")
+        else:
+            why = "Zeitlimit" if rc in (124, 137) else f"Exit {rc}"
+            _wv_log(f"schritt {step.name}: {why} nach {secs} s" + ("" if step.zaehlt else " (zählt nicht)"))
+            failed += step.zaehlt
+    return failed
+
+
 def _wv_muster_courses() -> list:
     """Registered courses with a fehlermuster.md, as absolute paths."""
     return [c for c in _load_registry().get("workspaces", []) if (Path(c) / "fehlermuster.md").is_file()]
@@ -3709,6 +3738,9 @@ def _wochenvorbereitung_main(args) -> int:
     if not args.engine and cfg.engine:
         _set_engine(cfg.engine)
     now = _wv_now()
+    steps_failed = 0
+    if phase == "morgen" and not args.termin:
+        steps_failed = _wv_run_steps(cfg, now, dry_run=args.dry_run)
     feed = _feed_dir()
     if feed is None:
         cfg.spiele = False                       # games are feed cards: no feed, no games
@@ -3772,7 +3804,7 @@ def _wochenvorbereitung_main(args) -> int:
     except wv.ConfigError as exc:
         print(f"Wochenvorbereitung: {exc}", file=sys.stderr)
         return 2
-    failed = 0
+    failed = steps_failed
     prompt = _wv_prompt()
     for note in source.notes:
         _wv_log(f"{phase}: {note}")

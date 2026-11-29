@@ -1671,3 +1671,26 @@ def test_mode_builder_asks_first_and_the_session_saves(tmp_path, monkeypatch, sp
     assert keys(down, down, 10) == ("mode_new", (None, None))
     assert keys(down, down, down, ord("s")) == ("mode_new", (a, "Sim"))        # the ↳ row: revise
     assert keys(down, down, down, down, ord("s")) == ("mode_new", (a, None))   # the course row
+
+
+def test_wv_run_steps_order_failures_and_dry_run(tmp_path, monkeypatch, capsys):
+    import wochenvorbereitung as wv
+    prog = tmp_path / "prog"; prog.write_text("#!/bin/sh\n"); prog.chmod(0o755)
+    steps = [wv.Step("prep", [str(prog), "--date", "{datum}"], 2700, True),
+             wv.Step("spiele", [str(prog)], 900),
+             wv.Step("weg", [str(tmp_path / "missing")], 60, True)]
+    cfg = type("C", (), {"schritte": steps})()
+    logged, calls = [], []
+    monkeypatch.setattr(m, "_wv_log", logged.append)
+
+    def run(argv, **kw):
+        calls.append(argv)
+        return type("R", (), {"returncode": 3 if len(calls) == 1 else 124})()
+    now = datetime.datetime(2026, 11, 30, 5, 0)
+    assert m._wv_run_steps(cfg, now, dry_run=False, run=run) == 2     # prep counts, spiele not, weg missing counts
+    assert [c[4:] for c in calls] == [["--date", "2026-11-30"], []]
+    assert logged[0].startswith("schritt prep: Exit 3") and "Zeitlimit" in logged[1] and "zählt nicht" in logged[1]
+    assert "fehlt, übersprungen" in logged[2]
+    calls.clear()
+    assert m._wv_run_steps(cfg, now, dry_run=True, run=run) == 0 and not calls
+    assert "Schritt prep (geplant, 2700 s, zählt)" in capsys.readouterr().out

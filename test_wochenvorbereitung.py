@@ -1413,3 +1413,24 @@ def test_dry_run_shows_fehlermuster_cards_writes_nothing_and_skips_them_with_ter
                                       "--termin", "2026-11-23_1215_korrosion-und-oberflaechentechnik"])
     assert m._main() == 0
     assert "Fehlermuster-Karten" not in capsys.readouterr().out and snapshot(env) == before
+
+
+def test_steps_parse_argv_and_setter(tmp_path):
+    steps = [{"name": "prep", "befehl": ["~/py", "-I", "job.py", "--date", "{datum}"], "timeout_s": 2700, "zaehlt": True},
+             {"name": "spiele", "befehl": ["~/py", "fill.py"], "timeout_s": 900}]
+    cfg = wv.load_config(registry(tmp_path, schritte=steps))
+    assert [s.name for s in cfg.schritte] == ["prep", "spiele"]
+    assert cfg.schritte[0].zaehlt and not cfg.schritte[1].zaehlt
+    argv = wv.step_argv(cfg.schritte[0], date(2026, 11, 30))
+    assert argv[:3] == ["timeout", f"--kill-after={wv.STEP_KILL_GRACE_S}", "2700"]
+    assert argv[3] == os.path.expanduser("~/py") and argv[-1] == "2026-11-30"
+    assert wv.load_config(registry(tmp_path)).schritte == []
+    for bad in ({"name": "x", "befehl": "job.py", "timeout_s": 5}, {"name": "x", "befehl": ["a"], "timeout_s": 0},
+                {"name": "", "befehl": ["a"], "timeout_s": 5}, {"name": "x", "befehl": ["a"], "timeout_s": True}):
+        with pytest.raises(wv.ConfigError):
+            wv.load_config(registry(tmp_path, schritte=[bad]))
+    reg: dict = {}
+    wv.set_value(reg, "schritte", json.dumps(steps))
+    assert reg[wv.REGISTRY_KEY]["schritte"][1]["name"] == "spiele"
+    with pytest.raises(wv.ConfigError):
+        wv.set_value(reg, "schritte", '[{"name": "x"}]')

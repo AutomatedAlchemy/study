@@ -198,9 +198,15 @@ material was not synchronised today, the run records that instead of a result.
   books the answers as before: a wrong answer is a Beleg, a right one can be the repair check.
   The first run of a course takes the Belege of the last 7 days. The cards stay 14 days. Live
   sessions write no cards since 2026-11-26. Off by default: `--set-wochenvorbereitung muster on`.
+- **Lecture prep of the card feed (`morgen`, list `schritte`):** before its own work the morning
+  run starts the feedkit's prep steps in the given order (lecture cards, games, review cards, game
+  forge, import, export, clips), each with its own time limit. A step marked `zaehlt` makes the run
+  fail when it fails; the others are only logged. Set with
+  `--set-wochenvorbereitung schritte '<JSON list>'`, each entry with `name`, `befehl` (list; `~`
+  and `{datum}` are filled in), `timeout_s`, optional `zaehlt`.
 - **Configuration:** registry key `wochenvorbereitung`, set with
   `--set-wochenvorbereitung KEY VALUE`. Keys: `material_root`, `timetable`, `state_dir`,
-  `cache_dir`, `env_file`, `engine`, `model`, `skip`, `extras`, `exceptions`, `slots`, `frei`, `spiele`, `muster`, and
+  `cache_dir`, `env_file`, `engine`, `model`, `skip`, `extras`, `exceptions`, `slots`, `frei`, `spiele`, `muster`, `schritte`, and
   `termin:<title>` with the value `course folder;material folder;board;lecture name`.
 - **Timetable:** a Markdown table
   `| Tag | Zeit | Veranstaltung | Typ | Gebäude | Dozent | Zeitraum |`. Recurring

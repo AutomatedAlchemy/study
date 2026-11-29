@@ -71,6 +71,7 @@ class Config:
     frei: bool = False                # morning run on a day without appointments, when the day before had a session
     spiele: bool = False              # morning run writes game and quiz cards for the feed
     muster: bool = False              # morning run writes cards on new Belege of each course's fehlermuster.md
+    schritte: list = field(default_factory=list)   # morning run: feedkit steps before its own work (Step)
 
     def entry_for(self, title: str) -> "Entry | None":
         return self.entries.get(title.casefold())
@@ -82,6 +83,45 @@ class Config:
                 if entry.key and entry.key.casefold() == appt.key.casefold():
                     return entry
         return self.entry_for(appt.title)
+
+
+@dataclass
+class Step:
+    """One feedkit step of the morning run (owner, 2026-11-26: the study morning job owns the order; the code stays
+    in the feedkit). `befehl` is the command; "~" expands and "{datum}" becomes today's date (YYYY-MM-DD). A step
+    that fails, times out or is missing is logged; it counts as a failed run only with `zaehlt`."""
+    name: str
+    befehl: list
+    timeout_s: int
+    zaehlt: bool = False
+
+
+STEP_KILL_GRACE_S = 60            # `timeout --kill-after`: SIGTERM first, so a step can end its model call
+
+
+def parse_steps(raw) -> list:
+    """The registry list `schritte` as Step objects. Raises ConfigError."""
+    if raw in (None, ""):
+        return []
+    if not isinstance(raw, list):
+        raise ConfigError("`schritte` muss eine Liste sein.")
+    out = []
+    for i, st in enumerate(raw):
+        if not isinstance(st, dict):
+            raise ConfigError(f"`schritte[{i}]` ist kein Objekt.")
+        name, cmd, t = str(st.get("name") or "").strip(), st.get("befehl"), st.get("timeout_s")
+        if not name or not isinstance(cmd, list) or not cmd or not all(isinstance(a, str) and a for a in cmd):
+            raise ConfigError(f"`schritte[{i}]`: name und befehl (Liste von Strings) nötig.")
+        if isinstance(t, bool) or not isinstance(t, int) or t <= 0:
+            raise ConfigError(f"`schritte[{i}]`: timeout_s muss eine ganze Zahl über 0 sein.")
+        out.append(Step(name, list(cmd), t, _flag(st.get("zaehlt", False))))
+    return out
+
+
+def step_argv(step: Step, today: date) -> list:
+    """The command line of a step, under `timeout` with the kill grace."""
+    cmd = [os.path.expanduser(a.replace("{datum}", today.isoformat())) for a in step.befehl]
+    return ["timeout", f"--kill-after={STEP_KILL_GRACE_S}", str(step.timeout_s), *cmd]
 
 
 def _flag(value) -> bool:
@@ -148,7 +188,7 @@ def load_config(registry: dict) -> Config:
         budget_usd=budget, timeout_s=timeout,
         slots=list(slots_raw), vorschau=_flag(raw.get("vorschau", True)),
         frei=_flag(raw.get("frei", False)), spiele=_flag(raw.get("spiele", False)),
-        muster=_flag(raw.get("muster", False)),
+        muster=_flag(raw.get("muster", False)), schritte=parse_steps(raw.get("schritte")),
         feedkit=Path(ex(raw["feedkit"])) if raw.get("feedkit") else None, cache_dir=Path(ex(cache)))
 
 
@@ -161,7 +201,7 @@ def set_value(registry: dict, key: str, value: str, path_fn=lambda p: p) -> str:
     """Setter behind --set-wochenvorbereitung KEY VALUE; changes `registry` in place.
 
     Keys: the scalar keys above (`vorschau`, `frei`, `spiele`, `muster`: on/off); `skip` (comma list); `extras` /
-    `exceptions` / `slots` (JSON list); `termin:<Titel>` with VALUE `course;material;board;feed[;feedkit-key]`; `none` as VALUE
+    `exceptions` / `slots` / `schritte` (JSON list); `termin:<Titel>` with VALUE `course;material;board;feed[;feedkit-key]`; `none` as VALUE
     removes the key. Returns a one-line confirmation. Raises ConfigError."""
     section = registry.setdefault(REGISTRY_KEY, {})
     if key.startswith("termin:"):
@@ -187,17 +227,19 @@ def set_value(registry: dict, key: str, value: str, path_fn=lambda p: p) -> str:
         section[key] = path_fn(value) if key in _PATH_KEYS else value
     elif key == "skip":
         section[key] = [s.strip() for s in value.split(",") if s.strip()]
-    elif key in ("extras", "exceptions", "slots"):
+    elif key in ("extras", "exceptions", "slots", "schritte"):
         try:
             parsed = json.loads(value)
         except ValueError:
             raise ConfigError(f"`{key}`: VALUE muss eine JSON-Liste sein.")
         if not isinstance(parsed, list):
             raise ConfigError(f"`{key}`: VALUE muss eine JSON-Liste sein.")
+        if key == "schritte":
+            parse_steps(parsed)
         section[key] = parsed
     else:
         raise ConfigError(f"Unbekannter Schlüssel „{key}“. Erlaubt: "
-                          + ", ".join(_SCALAR_KEYS + ("skip", "extras", "exceptions", "slots", "termin:<Titel>")))
+                          + ", ".join(_SCALAR_KEYS + ("skip", "extras", "exceptions", "slots", "schritte", "termin:<Titel>")))
     return f"{key} gesetzt"
 
 
