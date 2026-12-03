@@ -62,7 +62,7 @@ class Config:
     engine: "str | None" = None
     model: "str | None" = None
     link_var: str = "BOARD_LINK"
-    budget_usd: float = 2.0
+    budget_usd: "float | None" = None               # None: no cost cap (subscription); timeout_s still ends a run
     timeout_s: int = 900
     slots: list = field(default_factory=list)       # recurring slots neither source has
     vorschau: bool = True                           # render and publish the week preview image
@@ -160,7 +160,7 @@ def load_config(registry: dict) -> Config:
     if engine not in (None, "claude", "opencode"):
         raise ConfigError("`engine` muss claude oder opencode sein.")
     try:
-        budget = float(raw.get("budget_usd", 2.0))
+        budget = float(raw["budget_usd"]) if raw.get("budget_usd") else None
         timeout = int(raw.get("timeout_s", 900))
     except (TypeError, ValueError):
         raise ConfigError("`budget_usd` / `timeout_s` sind keine Zahlen.")

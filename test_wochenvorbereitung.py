@@ -449,6 +449,8 @@ def test_headless_argv_claude_and_opencode(monkeypatch, tmp_path):
     try:
         assert argv[:3] == ["claude", "-p", "MSG"] and extra == {}
         assert argv[argv.index("--max-budget-usd") + 1] == "1.5" and "--strict-mcp-config" in argv
+        no_cap, _ = m._backend_headless("PROMPT", "/w", None, "MSG", model="sonnet")
+        assert "--max-budget-usd" not in no_cap
         assert argv[-2] == "--allowedTools" and argv[-1].split(",") == wv.claude_allowed_tools()
         assert "BEARERX" not in " ".join(argv)
         mcp = Path(argv[argv.index("--mcp-config") + 1])

@@ -506,7 +506,7 @@ def _headless_cleanup(argv: list) -> None:
 
 
 def _backend_headless(prompt: str, workdir: str, bearer: "str | None", message: str, *,
-                      model: "str | None" = None, budget: float = 2.0,
+                      model: "str | None" = None, budget: "float | None" = None,
                       add_dirs: "list[str] | None" = None,
                       persist: bool = True) -> "tuple[list[str], dict]":
     """(argv, extra env) of one unattended run (Wochenvorbereitung) on the active engine.
@@ -524,7 +524,7 @@ def _backend_headless(prompt: str, workdir: str, bearer: "str | None", message: 
     if ENGINE == "claude" and bearer is None:
         argv = ["claude", "-p", message, "--permission-mode", "dontAsk",
                 "--model", model, "--strict-mcp-config", "--append-system-prompt", prompt,
-                "--output-format", "json", "--max-budget-usd", str(budget)]
+                "--output-format", "json"] + (["--max-budget-usd", str(budget)] if budget else [])
         if add_dirs:
             argv += ["--add-dir", *add_dirs]
         return argv + ["--allowedTools", ",".join(wv.LOCAL_TOOLS)], {}
@@ -533,7 +533,7 @@ def _backend_headless(prompt: str, workdir: str, bearer: "str | None", message: 
         mcp = _write_private_json(entry) if persist else "<mcp-config file>"
         argv = ["claude", "-p", message, "--permission-mode", "dontAsk",
                 "--model", model, "--strict-mcp-config", "--append-system-prompt", prompt,
-                "--output-format", "json", "--max-budget-usd", str(budget)]
+                "--output-format", "json"] + (["--max-budget-usd", str(budget)] if budget else [])
         # Variadic flags go last, so nothing after them is swallowed.
         if add_dirs:
             argv += ["--add-dir", *add_dirs]
