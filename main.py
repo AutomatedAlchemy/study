@@ -3828,7 +3828,7 @@ def _wochenvorbereitung_main(args) -> int:
             prompt, str(cfg.material_root), bearer, message, model=cfg.model, budget=cfg.budget_usd,
             add_dirs=_wv_add_dirs(cfg, group, source))
         try:
-            out = _wv_run_engine(argv, env, str(cfg.material_root), cfg.timeout_s)
+            out = _wv_run_engine(argv, env, str(cfg.material_root), wv.group_timeout(cfg.timeout_s, len(group)))
         finally:
             _headless_cleanup(argv)
         result = wv.extract_result(ENGINE, out) if out else None

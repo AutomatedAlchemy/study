@@ -63,7 +63,7 @@ class Config:
     model: "str | None" = None
     link_var: str = "BOARD_LINK"
     budget_usd: "float | None" = None               # None: no cost cap (subscription); timeout_s still ends a run
-    timeout_s: int = 900
+    timeout_s: int = 900                            # per appointment: a board run with n appointments gets n times this (group_timeout)
     slots: list = field(default_factory=list)       # recurring slots neither source has
     vorschau: bool = True                           # render and publish the week preview image
     feedkit: "Path | None" = None     # folder of the feedkit (evening job); optional
@@ -122,6 +122,13 @@ def step_argv(step: Step, today: date) -> list:
     """The command line of a step, under `timeout` with the kill grace."""
     cmd = [os.path.expanduser(a.replace("{datum}", today.isoformat())) for a in step.befehl]
     return ["timeout", f"--kill-after={STEP_KILL_GRACE_S}", str(step.timeout_s), *cmd]
+
+
+def group_timeout(timeout_s: int, appointments: int) -> int:
+    """Seconds one board run may take: [timeout_s] for each appointment it builds. The week run builds a board's
+    appointments of the coming week in one model call (three tabs took 15 minutes on 2026-12-05), so a fixed limit
+    cut the bigger boards off."""
+    return timeout_s * max(1, appointments)
 
 
 def _flag(value) -> bool:

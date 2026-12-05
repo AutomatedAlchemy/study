@@ -9,4 +9,5 @@ Type=oneshot
 # the environment file, which is outside the synced tree and has mode 600.
 EnvironmentFile=@ENGINE_ENV_FILE@
 ExecStart=/usr/bin/flock -n @LOCK_FILE@ @PYTHON@ @STUDY_DIR@/main.py --engine @ENGINE@ --wochenvorbereitung beginn
-TimeoutStartSec=3600
+# Above the sum of the run timeouts (timeout_s per appointment), so that the run ends itself and reports a failure.
+TimeoutStartSec=14400

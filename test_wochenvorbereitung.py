@@ -1436,3 +1436,9 @@ def test_steps_parse_argv_and_setter(tmp_path):
     assert reg[wv.REGISTRY_KEY]["schritte"][1]["name"] == "spiele"
     with pytest.raises(wv.ConfigError):
         wv.set_value(reg, "schritte", '[{"name": "x"}]')
+
+
+def test_group_timeout_scales_with_appointments():
+    assert wv.group_timeout(900, 1) == 900
+    assert wv.group_timeout(900, 3) == 2700
+    assert wv.group_timeout(900, 0) == 900
