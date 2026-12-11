@@ -1509,3 +1509,11 @@ def test_group_timeout_scales_with_appointments():
     assert wv.group_timeout(900, 1) == 900
     assert wv.group_timeout(900, 3) == 2700
     assert wv.group_timeout(900, 0) == 900
+
+
+def test_timer_templates_start_the_run_under_claude():
+    services = sorted((HERE / "templates" / "systemd").glob("study-wochenvorbereitung-*.service"))
+    assert services
+    for service in services:
+        exec_start = [ln for ln in service.read_text(encoding="utf-8").splitlines() if ln.startswith("ExecStart=")]
+        assert len(exec_start) == 1 and "--engine claude --wochenvorbereitung" in exec_start[0], service.name
