@@ -490,6 +490,25 @@ def test_headless_argv_claude_and_opencode(monkeypatch, tmp_path):
         m._backend_headless("PROMPT", "/w", None, "MSG", model="sonnet", add_dirs=["/a"])
 
 
+@pytest.mark.parametrize("bearer", ["BEARERX", None])
+def test_headless_claude_ignores_settings_files_and_foreign_mcp_servers(monkeypatch, tmp_path, bearer):
+    """Allow rules from the user's or the project's settings must not reach the run, and the
+    file tools stay in the working directory and the --add-dir directories (--restricted).
+    Only the MCP config the run passes itself loads (--strict-mcp-config)."""
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    monkeypatch.setattr(m, "ENGINE", "claude")
+    argv, _ = m._backend_headless("PROMPT", "/w", bearer, "MSG", model="sonnet", add_dirs=["/a"], persist=False)
+    assert "--restricted" in argv and "--strict-mcp-config" in argv
+    assert argv[argv.index("--permission-mode") + 1] == "dontAsk"
+    assert argv.index("--restricted") < argv.index("--add-dir")          # before the variadic flags
+    assert argv[-2] == "--allowedTools"
+    allowed = argv[-1].split(",")
+    assert {"Read", "Glob", "Grep"} <= set(allowed)
+    assert not [t for t in allowed if not (t in ("Read", "Glob", "Grep") or t.startswith("mcp__tutor-board__"))]
+    if bearer is None:
+        assert "--mcp-config" not in argv
+
+
 def test_real_run_with_mocked_engine_writes_state_card_and_todo(env, monkeypatch):
     feed = env / "feed"
     feed.mkdir()

@@ -542,6 +542,13 @@ UNATTENDED_OPENCODE_REFUSED = (
     "Aufsicht. Abhilfe: `--set-wochenvorbereitung engine claude` oder `--engine claude`.")
 
 
+# --restricted (Claude Code --help): ignores the user, project and local settings files,
+# so no allow rule from them reaches the run, and confines Read, Glob and Grep to the
+# working directory and the --add-dir directories (material root, courses, cache dir).
+# --setting-sources has no documented value for "none", so it is not the barrier here.
+_HEADLESS_CONFINE = ("--restricted",)
+
+
 def _backend_headless(prompt: str, workdir: str, bearer: "str | None", message: str, *,
                       model: "str | None" = None, budget: "float | None" = None,
                       add_dirs: "list[str] | None" = None,
@@ -562,7 +569,7 @@ def _backend_headless(prompt: str, workdir: str, bearer: "str | None", message: 
         raise RuntimeError(UNATTENDED_OPENCODE_REFUSED)
     model = model or _select_model()
     if bearer is None:
-        argv = ["claude", "-p", message, "--permission-mode", "dontAsk",
+        argv = ["claude", "-p", message, *_HEADLESS_CONFINE, "--permission-mode", "dontAsk",
                 "--model", model, "--strict-mcp-config", "--append-system-prompt", prompt,
                 "--output-format", "json"] + (["--max-budget-usd", str(budget)] if budget else [])
         if add_dirs:
@@ -570,7 +577,7 @@ def _backend_headless(prompt: str, workdir: str, bearer: "str | None", message: 
         return argv + ["--allowedTools", ",".join(wv.LOCAL_TOOLS)], {}
     entry = {"mcpServers": {BOARD_MCP_NAME: _headless_board_entry(bearer)}}
     mcp = _write_private_json(entry) if persist else "<mcp-config file>"
-    argv = ["claude", "-p", message, "--permission-mode", "dontAsk",
+    argv = ["claude", "-p", message, *_HEADLESS_CONFINE, "--permission-mode", "dontAsk",
             "--model", model, "--strict-mcp-config", "--append-system-prompt", prompt,
             "--output-format", "json"] + (["--max-budget-usd", str(budget)] if budget else [])
     # Variadic flags go last, so nothing after them is swallowed.

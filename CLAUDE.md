@@ -604,6 +604,11 @@ without a person. Invariants:
   before the engine starts and fails the group unless the answer names the board. The board is
   stored on the run's link, so the run needs a link of its own. Found on the first real run
   (2026-11-23): without this the tab for "Spielplatz" landed on the board the user had open.
+- **The unattended claude run loads no settings files and no foreign MCP servers.** `--restricted`
+  ignores the user, project and local settings, so their allow rules do not apply, and confines
+  Read, Glob and Grep to the working directory and the `--add-dir` directories (material root,
+  course folders, cache dir; wider than one course). `--strict-mcp-config` loads only the run's
+  own board entry. `--setting-sources` has no documented value for "none" and is not used.
 - **Unattended runs need claude.** `_wochenvorbereitung_main` exits with 2 and
   `UNATTENDED_OPENCODE_REFUSED` when the engine is opencode (flag, registry or default), dry runs
   included, and `_backend_headless` raises for opencode. Reason: `--auto` approves every tool not
