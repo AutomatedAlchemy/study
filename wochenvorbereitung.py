@@ -1132,6 +1132,9 @@ def plan_free_day(now: datetime, cfg: Config, activity: dict) -> "Plan | None":
 # ----------------------------------------------------------------------------
 # tool lists: one source for both engines
 # ----------------------------------------------------------------------------
+# main.py refuses unattended runs under opencode (UNATTENDED_OPENCODE_REFUSED): `--auto`
+# approves every tool not denied, task, skill and the user's global MCP servers included.
+# The opencode lists below stay as the reference for the day opencode can be confined.
 LOCAL_TOOLS = {"Read": "read", "Glob": "glob", "Grep": "grep"}            # claude -> opencode
 LOCAL_DENIED_OPENCODE = ("bash", "edit", "write", "webfetch", "websearch")
 # No read_board / get_canvas: a read by this agent moves the user's hand-ins from pending

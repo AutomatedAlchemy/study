@@ -535,51 +535,49 @@ def _headless_cleanup(argv: list) -> None:
         shutil.rmtree(path.parent, ignore_errors=True)
 
 
+UNATTENDED_OPENCODE_REFUSED = (
+    "Die Wochenvorbereitung läuft nur unter claude. Unter opencode genehmigt `--auto` jedes "
+    "Werkzeug, das nicht ausdrücklich gesperrt ist (task, skill und die MCP-Server aus der "
+    "eigenen opencode-Konfiguration eingeschlossen), und das liest StudOn-Material ohne "
+    "Aufsicht. Abhilfe: `--set-wochenvorbereitung engine claude` oder `--engine claude`.")
+
+
 def _backend_headless(prompt: str, workdir: str, bearer: "str | None", message: str, *,
                       model: "str | None" = None, budget: "float | None" = None,
                       add_dirs: "list[str] | None" = None,
                       persist: bool = True) -> "tuple[list[str], dict]":
-    """(argv, extra env) of one unattended run (Wochenvorbereitung) on the active engine.
+    """(argv, extra env) of one unattended run (Wochenvorbereitung). claude only.
 
-    The board entry carries the bearer as an Authorization header. Tools: claude gets
-    an allow-list (`dontAsk`), opencode a deny-list (`--auto` approves what is not
-    denied); both come from wochenvorbereitung.py, so they cannot drift. The bearer is
-    never in an argv: claude reads it from a mode-600 file (`--mcp-config <path>`, the
-    caller runs `_headless_cleanup(argv)` afterwards), opencode from its config in the
-    env. `persist` False (dry-run) writes nothing: the file and the prompt file show
-    as placeholders. `bearer` None is a run that writes feed cards only: it gets no
-    board server and no board tool.
+    The board entry carries the bearer as an Authorization header. Tools: an allow-list
+    from wochenvorbereitung.py (`dontAsk`). The bearer is never in an argv: claude reads
+    it from a mode-600 file (`--mcp-config <path>`, the caller runs
+    `_headless_cleanup(argv)` afterwards). `persist` False (dry-run) writes nothing: the
+    file shows as a placeholder. `bearer` None is a run that writes feed cards only: it
+    gets no board server and no board tool.
+
+    opencode is refused (`UNATTENDED_OPENCODE_REFUSED`): its `--auto` approves every
+    tool not denied, and there is no way to load only the MCP servers the run needs.
     """
+    if ENGINE != "claude":
+        raise RuntimeError(UNATTENDED_OPENCODE_REFUSED)
     model = model or _select_model()
-    if ENGINE == "claude" and bearer is None:
+    if bearer is None:
         argv = ["claude", "-p", message, "--permission-mode", "dontAsk",
                 "--model", model, "--strict-mcp-config", "--append-system-prompt", prompt,
                 "--output-format", "json"] + (["--max-budget-usd", str(budget)] if budget else [])
         if add_dirs:
             argv += ["--add-dir", *add_dirs]
         return argv + ["--allowedTools", ",".join(wv.LOCAL_TOOLS)], {}
-    if ENGINE == "claude":
-        entry = {"mcpServers": {BOARD_MCP_NAME: _headless_board_entry(bearer)}}
-        mcp = _write_private_json(entry) if persist else "<mcp-config file>"
-        argv = ["claude", "-p", message, "--permission-mode", "dontAsk",
-                "--model", model, "--strict-mcp-config", "--append-system-prompt", prompt,
-                "--output-format", "json"] + (["--max-budget-usd", str(budget)] if budget else [])
-        # Variadic flags go last, so nothing after them is swallowed.
-        if add_dirs:
-            argv += ["--add-dir", *add_dirs]
-        argv += ["--mcp-config", mcp, "--allowedTools", ",".join(wv.claude_allowed_tools())]
-        return argv, {}
-    config: dict = {
-        "instructions": [_prompt_file(prompt) if persist else "<prompt file>"],
-        "permission": wv.opencode_permission(),
-    }
-    if bearer is not None:
-        config["mcp"] = {"servers": {BOARD_MCP_NAME: dict(_headless_board_entry(bearer), type="remote")}}
-    if model != OPENCODE_STANDARD:
-        provider, name = _OPENCODE_MODEL_IDS.get(model, model).split("/", 1)
-        config["model"] = {"providerID": provider, "model": name}
-    argv = ["opencode", "run", "--standalone", "--format", "json", "--archived", "--auto", message]
-    return argv, {"OPENCODE_CONFIG_CONTENT": json.dumps(config, ensure_ascii=False)}
+    entry = {"mcpServers": {BOARD_MCP_NAME: _headless_board_entry(bearer)}}
+    mcp = _write_private_json(entry) if persist else "<mcp-config file>"
+    argv = ["claude", "-p", message, "--permission-mode", "dontAsk",
+            "--model", model, "--strict-mcp-config", "--append-system-prompt", prompt,
+            "--output-format", "json"] + (["--max-budget-usd", str(budget)] if budget else [])
+    # Variadic flags go last, so nothing after them is swallowed.
+    if add_dirs:
+        argv += ["--add-dir", *add_dirs]
+    argv += ["--mcp-config", mcp, "--allowedTools", ",".join(wv.claude_allowed_tools())]
+    return argv, {}
 
 
 def _fetch_bearer(link: str) -> str:
@@ -3802,6 +3800,9 @@ def _wochenvorbereitung_main(args) -> int:
         return 2
     if not args.engine and cfg.engine:
         _set_engine(cfg.engine)
+    if ENGINE != "claude":
+        print(f"Wochenvorbereitung: {UNATTENDED_OPENCODE_REFUSED}", file=sys.stderr)
+        return 2
     now = _wv_now()
     steps_failed = 0
     if phase == "morgen" and not args.termin:
@@ -3855,12 +3856,10 @@ def _wochenvorbereitung_main(args) -> int:
                 print("Nur Spiele für den Feed: kein Board, kein Bearer, keine Board-Werkzeuge")
                 continue
             print(f"Board-Wahl: das Skript ruft vor dem Lauf select_board({board}) mit dem Bearer auf")
-            if ENGINE == "claude":
-                print("mcp-config (Datei, Modus 600, wird nach dem Lauf gelöscht): "
-                      + json.dumps({"mcpServers": {BOARD_MCP_NAME: _headless_board_entry("<bearer>")}}))
+            print("mcp-config (Datei, Modus 600, wird nach dem Lauf gelöscht): "
+                  + json.dumps({"mcpServers": {BOARD_MCP_NAME: _headless_board_entry("<bearer>")}}))
             print("--- Werkzeuge ---")
             print("claude erlaubt: " + ", ".join(wv.claude_allowed_tools()))
-            print("opencode permission: " + json.dumps(wv.opencode_permission(), ensure_ascii=False))
         if phase == "morgen" and cfg.muster and feed and not args.termin:
             _wv_muster_cards(cfg, now, feed, dry_run=True)
         return 0

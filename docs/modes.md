@@ -208,6 +208,8 @@ material was not synchronised today, the run records that instead of a result.
   `--set-wochenvorbereitung KEY VALUE`. Keys: `material_root`, `timetable`, `state_dir`,
   `cache_dir`, `env_file`, `engine`, `model`, `skip`, `extras`, `exceptions`, `slots`, `frei`, `spiele`, `muster`, `schritte`, and
   `termin:<title>` with the value `course folder;material folder;board;lecture name`.
+  `engine` must be `claude` (or pass `--engine claude`): the run refuses to start under opencode,
+  which cannot be limited to the tools and MCP servers the run needs.
 - **Timetable:** a Markdown table
   `| Tag | Zeit | Veranstaltung | Typ | Gebäude | Dozent | Zeitraum |`. Recurring
   appointments that are not in it go into `slots`

@@ -604,11 +604,14 @@ without a person. Invariants:
   before the engine starts and fails the group unless the answer names the board. The board is
   stored on the run's link, so the run needs a link of its own. Found on the first real run
   (2026-11-23): without this the tab for "Spielplatz" landed on the board the user had open.
+- **Unattended runs need claude.** `_wochenvorbereitung_main` exits with 2 and
+  `UNATTENDED_OPENCODE_REFUSED` when the engine is opencode (flag, registry or default), dry runs
+  included, and `_backend_headless` raises for opencode. Reason: `--auto` approves every tool not
+  denied (task, skill, the user's global MCP servers), opencode has no strict-MCP option, and the
+  name of an MCP tool in its `permission` block is unconfirmed.
 - **One source for the tool lists.** `BOARD_ALLOWED` / `BOARD_DENIED` in `wochenvorbereitung.py` feed
-  claude's allow-list and opencode's deny-list; a test compares them. A new board tool belongs in
-  one of the two tuples. Untested: whether opencode's `permission` block also covers MCP tools
-  (named `<server>_<tool>` here); until that is probed, an unattended run under opencode is not
-  trusted.
+  claude's allow-list and the unused opencode deny-list; a test compares them. A new board tool
+  belongs in one of the two tuples.
 - **feedkit adapter.** With `wochenvorbereitung.feedkit` set, `week_appointments` takes appointments,
   `VL-` feed names, topics and slide picks from the evening job's `prep/schedule.py` / `material.py` (imported by file
   location in `_import_feedkit`: `sys.path` restored, feedkit modules dropped from `sys.modules`, no bytecode written into

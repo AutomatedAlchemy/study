@@ -413,8 +413,8 @@ def snapshot(root):
     return {str(p.relative_to(root)): p.stat().st_mtime_ns for p in root.rglob("*") if p.is_file()}
 
 
-@pytest.mark.parametrize("engine", ["claude", "opencode"])
-def test_dry_run_writes_nothing_and_shows_no_secret(env, engine, capsys, monkeypatch):
+def test_dry_run_writes_nothing_and_shows_no_secret(env, capsys, monkeypatch):
+    engine = "claude"
     monkeypatch.setattr(sys, "argv", ["study", "--engine", engine, "--wochenvorbereitung", "woche", "--dry-run"])
     monkeypatch.setattr(m, "_fetch_bearer", lambda link: pytest.fail("dry run must not fetch a bearer"))
     monkeypatch.setattr(m, "_select_board", lambda *a: pytest.fail("dry run must not select a board"))
@@ -426,10 +426,32 @@ def test_dry_run_writes_nothing_and_shows_no_secret(env, engine, capsys, monkeyp
     assert "<bearer>" in out and "SECRETLINK123" not in out
     assert "2026-11-23_1215_korrosion-und-oberflaechentechnik" in out
     assert "2026-11-24" not in out                                     # Chemie is skipped
-    assert ("opencode run --standalone --format json --archived --auto" in out) == (engine == "opencode")
-    assert ("--permission-mode dontAsk" in out) == (engine == "claude")
+    assert "opencode" not in out.split("--- Befehl ---")[1]
+    assert "--permission-mode dontAsk" in out
     assert "mcp__tutor-board__create_tab" in out and "<unbeaufsichtigt>" in out
-    assert "mcp__tutor-board__read_board" not in out.split("--- Werkzeuge ---")[1].split("opencode permission")[0]
+    assert "mcp__tutor-board__read_board" not in out.split("--- Werkzeuge ---")[1]
+
+
+@pytest.mark.parametrize("how", ["flag", "registry"])
+@pytest.mark.parametrize("dry", [True, False])
+def test_unattended_run_under_opencode_is_refused(env, how, dry, capsys, monkeypatch):
+    monkeypatch.setattr(m, "ENGINE", "claude")               # restored afterwards; flag or registry switch it
+    if how == "flag":
+        argv = ["study", "--engine", "opencode", "--wochenvorbereitung", "woche"]
+    else:
+        reg = json.loads((env / "registry.json").read_text(encoding="utf-8"))
+        reg[wv.REGISTRY_KEY]["engine"] = "opencode"
+        (env / "registry.json").write_text(json.dumps(reg), encoding="utf-8")
+        argv = ["study", "--wochenvorbereitung", "woche"]
+    monkeypatch.setattr(sys, "argv", argv + (["--dry-run"] if dry else []))
+    monkeypatch.setattr(m, "_fetch_bearer", lambda link: pytest.fail("refused run must not fetch a bearer"))
+    monkeypatch.setattr(m, "_select_board", lambda *a: pytest.fail("refused run must not select a board"))
+    monkeypatch.setattr(m.subprocess, "run", lambda *a, **k: pytest.fail("refused run must not run anything"))
+    before = snapshot(env)
+    assert m._main() == 2
+    err = capsys.readouterr().err
+    assert "nur unter claude" in err and "--engine claude" in err
+    assert snapshot(env) == before
 
 
 def test_real_run_is_guarded(env, capsys, monkeypatch):
@@ -461,12 +483,11 @@ def test_headless_argv_claude_and_opencode(monkeypatch, tmp_path):
     assert not mcp.exists() and not mcp.parent.exists()
     dry, _ = m._backend_headless("PROMPT", "/w", "<bearer>", "MSG", model="sonnet", persist=False)
     assert "<mcp-config file>" in dry
-    monkeypatch.setattr(m, "ENGINE", "opencode")
-    argv, extra = m._backend_headless("PROMPT", "/w", "BEARERX", "MSG", model="sonnet")
-    assert argv[:2] == ["opencode", "run"] and "BEARERX" not in " ".join(argv)
-    cfg = json.loads(extra["OPENCODE_CONFIG_CONTENT"])
-    assert cfg["permission"] == wv.opencode_permission()
-    assert cfg["mcp"]["servers"]["tutor-board"]["headers"]["Authorization"] == "Bearer BEARERX"
+    monkeypatch.setattr(m, "ENGINE", "opencode")              # refused, also for a direct call
+    with pytest.raises(RuntimeError, match="nur unter claude"):
+        m._backend_headless("PROMPT", "/w", "BEARERX", "MSG", model="sonnet")
+    with pytest.raises(RuntimeError, match="nur unter claude"):
+        m._backend_headless("PROMPT", "/w", None, "MSG", model="sonnet", add_dirs=["/a"])
 
 
 def test_real_run_with_mocked_engine_writes_state_card_and_todo(env, monkeypatch):
