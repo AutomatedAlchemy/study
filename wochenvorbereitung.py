@@ -1898,7 +1898,7 @@ def write_new_json(path: Path, content: dict) -> bool:
 # URLs, or bookkeeping keys the launcher parses. MODEL_MARK tags the line as unchecked.
 MODEL_TEXT_MAX = 200
 MODEL_MARK = "(Modelltext, ungeprüft)"
-_URL_RE = re.compile(r"(?:https?:|ftp:|file:|javascript:|data:|www\.)\S*|\S+://\S*", re.I)
+_URL_RE = re.compile(r"\b(?:https?:|ftp:|file:|javascript:|data:|www\.)\S*|\S+://\S*", re.I)
 _BOOKKEEPING_RE = re.compile(r"(fortschritt|(?:ü|ue)bersicht)\s*:", re.I)
 
 
@@ -1906,8 +1906,8 @@ def model_text(text, limit: int = MODEL_TEXT_MAX) -> str:
     """One line of model-written text, safe to append to todo.md."""
     import unicodedata
     text = "".join(" " if unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") else c for c in str(text))
+    text = re.sub(r"[`<>\[\]\\„“”]", "", text)        # first, so stripping cannot assemble a URL
     text = _URL_RE.sub("(Link entfernt)", text)
-    text = re.sub(r"[`<>\[\]\\„“”]", "", text)
     text = _BOOKKEEPING_RE.sub(r"\1 -", text)
     text = " ".join(text.split())
     if len(text) > limit:
