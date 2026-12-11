@@ -8,13 +8,16 @@ The access token in ``~/.claude/.credentials.json`` lives a few hours; on a
 host where Claude has not run since then it is stale. It is refreshed here with
 the same request Claude Code sends (endpoint and client id taken from its
 2.1.316 binary) and written back in place, so Claude Code keeps working with
-the rotated refresh token.
+the rotated refresh token. The refresh runs under a lock on a sidecar file, the
+file is read again right before the write, only the three token fields change,
+and nothing is written when another process rotated the refresh token meanwhile.
 
 Every failure (no credentials, offline, an API change) returns None: the caller
 decides what an unknown usage means.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
@@ -22,6 +25,11 @@ import tempfile
 import time
 import urllib.request
 from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows: no lock, the re-read check still applies
+    fcntl = None  # type: ignore[assignment]
 
 USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 TOKEN_URL = "https://platform.claude.com/v1/oauth/token"
@@ -53,12 +61,14 @@ def _get_json(url: str, token: str) -> dict:
 
 
 def _write_credentials(path: Path, data: dict) -> None:
-    """Atomic replace that keeps the file's 0600 mode."""
+    """Atomic replace: a mode-0600 temp file in the same directory, then os.replace."""
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".credentials.", suffix=".tmp")
     try:
+        os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w") as fh:
             json.dump(data, fh)
-        os.chmod(tmp, 0o600)
+            fh.flush()
+            os.fsync(fh.fileno())
         os.replace(tmp, path)
     except BaseException:
         if os.path.exists(tmp):
@@ -66,28 +76,91 @@ def _write_credentials(path: Path, data: dict) -> None:
         raise
 
 
-def _writable(path: Path) -> bool:
-    """True when a rotated credentials file could be replaced in place."""
-    return os.access(path, os.W_OK) and os.access(path.parent, os.W_OK | os.X_OK)
+def _lock_path(path: Path) -> Path:
+    # A sidecar, not the credentials file itself: os.replace swaps the inode, and a
+    # lock on the old inode would not exclude the next process.
+    return path.parent / ".credentials.json.study-lock"
 
 
-def access_token(now_ms: "int | None" = None) -> "str | None":
-    """A valid access token, refreshed and saved first when the stored one expired."""
-    path = _credentials_path()
+@contextlib.contextmanager
+def _locked(path: Path):
+    """Exclusive lock for one refresh and write-back. It excludes other study
+    launchers; Claude Code does not take it, which the re-read check covers."""
+    if fcntl is None:  # pragma: no cover - Windows
+        yield
+        return
+    fd = os.open(_lock_path(path), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)                      # closing releases the lock
+
+
+def _read_oauth(path: Path) -> "tuple[dict, dict] | None":
     try:
         data = json.loads(path.read_text())
         oauth = data["claudeAiOauth"]
     except (OSError, ValueError, KeyError, TypeError):
         return None
+    return (data, oauth) if isinstance(data, dict) and isinstance(oauth, dict) else None
+
+
+def _save_refreshed(path: Path, sent_refresh: str, fields: dict) -> bool:
+    """Write the new token fields into the file as it is now. False, and nothing
+    written, when the file changed its refresh token since `sent_refresh` was read:
+    then another process refreshed, and its token is the one to keep."""
+    current = _read_oauth(path)
+    if current is None:
+        return False
+    data, oauth = current
+    if oauth.get("refreshToken") != sent_refresh:
+        return False
+    oauth.update(fields)
+    _write_credentials(path, data)
+    return True
+
+
+def _writable(path: Path) -> bool:
+    """True when a rotated credentials file could be replaced in place."""
+    return os.access(path, os.W_OK) and os.access(path.parent, os.W_OK | os.X_OK)
+
+
+def _valid(oauth: dict, now_ms: int) -> bool:
+    return int(oauth.get("expiresAt") or 0) - _EXPIRY_MARGIN_MS > now_ms
+
+
+def access_token(now_ms: "int | None" = None) -> "str | None":
+    """A valid access token, refreshed and saved first when the stored one expired."""
+    path = _credentials_path()
+    current = _read_oauth(path)
+    if current is None:
+        return None
     now_ms = int(time.time() * 1000) if now_ms is None else now_ms
-    if int(oauth.get("expiresAt") or 0) - _EXPIRY_MARGIN_MS > now_ms:
-        return oauth.get("accessToken")
-    refresh = oauth.get("refreshToken")
-    if not refresh:
+    if _valid(current[1], now_ms):
+        return current[1].get("accessToken")
+    if not current[1].get("refreshToken"):
         return None
     if not _writable(path):
         # The refresh rotates the token. Without a way to save the new one, the stored
         # one would go stale, so do not refresh: usage stays unknown.
+        return None
+    try:
+        with _locked(path):
+            return _refresh_locked(path, now_ms)
+    except OSError:
+        return None
+
+
+def _refresh_locked(path: Path, now_ms: int) -> "str | None":
+    current = _read_oauth(path)               # another launcher may have refreshed already
+    if current is None:
+        return None
+    oauth = current[1]
+    if _valid(oauth, now_ms):
+        return oauth.get("accessToken")
+    refresh = oauth.get("refreshToken")
+    if not refresh:
         return None
     payload = {"grant_type": "refresh_token", "refresh_token": refresh, "client_id": CLIENT_ID}
     if oauth.get("scopes"):
@@ -99,13 +172,13 @@ def access_token(now_ms: "int | None" = None) -> "str | None":
     token = fresh.get("access_token")
     if not token:
         return None
-    oauth["accessToken"] = token
+    fields = {"accessToken": token}
     if fresh.get("refresh_token"):
-        oauth["refreshToken"] = fresh["refresh_token"]
+        fields["refreshToken"] = fresh["refresh_token"]
     if fresh.get("expires_in"):
-        oauth["expiresAt"] = now_ms + int(fresh["expires_in"]) * 1000
+        fields["expiresAt"] = now_ms + int(fresh["expires_in"]) * 1000
     try:
-        _write_credentials(path, data)
+        _save_refreshed(path, refresh, fields)
     except OSError as err:
         print(f"warning: could not save the refreshed Claude login to {path} ({err}). "
               "The stored refresh token is probably out of date, so Claude Code may need "

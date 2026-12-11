@@ -96,3 +96,78 @@ def test_writable_checks_file_and_directory(tmp_path):
     f.write_text("{}")
     assert ug._writable(f)
     assert not ug._writable(tmp_path / "missing" / ".credentials.json")
+
+
+def test_write_back_rereads_the_file_and_changes_only_the_token_fields(tmp_path, monkeypatch):
+    """Claude Code may write the file while the refresh request runs (MCP logins, other
+    keys). The write-back starts from the file as it is then, not from the first read."""
+    path = _creds(tmp_path, monkeypatch, accessToken="old", refreshToken="r1", expiresAt=500,
+                  subscriptionType="pro")
+
+    def post(url, payload):
+        data = json.loads(path.read_text())
+        data["mcpOAuth"] = {"server": "MARKER"}
+        data["claudeAiOauth"]["subscriptionType"] = "max"
+        path.write_text(json.dumps(data))
+        return {"access_token": "new", "refresh_token": "r2", "expires_in": 3600}
+
+    monkeypatch.setattr(ug, "_post_json", post)
+    assert ug.access_token(now_ms=1_000) == "new"
+    saved = json.loads(path.read_text())
+    assert saved["mcpOAuth"] == {"server": "MARKER"} and saved["other"] == 1
+    assert saved["claudeAiOauth"] == {"accessToken": "new", "refreshToken": "r2",
+                                      "expiresAt": 1_000 + 3_600_000, "subscriptionType": "max"}
+    assert oct(path.stat().st_mode & 0o777) == "0o600"
+
+
+def test_no_write_when_another_process_rotated_the_refresh_token(tmp_path, monkeypatch):
+    path = _creds(tmp_path, monkeypatch, accessToken="old", refreshToken="r1", expiresAt=500)
+
+    def post(url, payload):
+        data = json.loads(path.read_text())
+        data["claudeAiOauth"].update(accessToken="theirs", refreshToken="r-theirs", expiresAt=9_999_999)
+        path.write_text(json.dumps(data))
+        return {"access_token": "new", "refresh_token": "r2", "expires_in": 3600}
+
+    monkeypatch.setattr(ug, "_post_json", post)
+    assert ug.access_token(now_ms=1_000) == "new"
+    assert json.loads(path.read_text())["claudeAiOauth"]["refreshToken"] == "r-theirs"
+
+
+def test_the_refresh_holds_a_lock_on_a_sidecar_file(tmp_path, monkeypatch):
+    import fcntl
+    _creds(tmp_path, monkeypatch, accessToken="old", refreshToken="r1", expiresAt=500)
+    seen = {}
+
+    def post(url, payload):
+        lock = tmp_path / ".credentials.json.study-lock"
+        seen["exists"] = lock.exists()
+        with open(lock, "a") as other:
+            try:
+                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                seen["held"] = False
+            except BlockingIOError:
+                seen["held"] = True
+        return {"access_token": "new", "refresh_token": "r2", "expires_in": 3600}
+
+    monkeypatch.setattr(ug, "_post_json", post)
+    assert ug.access_token(now_ms=1_000) == "new"
+    assert seen == {"exists": True, "held": True}
+
+
+def test_a_refresh_done_by_another_launcher_under_the_lock_is_reused(tmp_path, monkeypatch):
+    path = _creds(tmp_path, monkeypatch, accessToken="old", refreshToken="r1", expiresAt=500)
+    real_read = ug._read_oauth
+    calls = []
+
+    def read(p):
+        calls.append(p)
+        if len(calls) == 2:                       # the re-read under the lock
+            data = json.loads(path.read_text())
+            data["claudeAiOauth"].update(accessToken="fresh", expiresAt=10_000_000)
+            path.write_text(json.dumps(data))
+        return real_read(p)
+
+    monkeypatch.setattr(ug, "_read_oauth", read)
+    monkeypatch.setattr(ug, "_post_json", lambda *a: (_ for _ in ()).throw(AssertionError("refresh")))
+    assert ug.access_token(now_ms=1_000) == "fresh"
