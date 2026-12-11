@@ -1892,20 +1892,45 @@ def write_new_json(path: Path, content: dict) -> bool:
     return True
 
 
+# Text the unattended model wrote goes into todo.md, which later sessions read with more
+# tools. model_text keeps it to one short plain line: no control or format characters, no
+# backticks, angle brackets, square brackets (links, images, a forged [wv:...] marker),
+# URLs, or bookkeeping keys the launcher parses. MODEL_MARK tags the line as unchecked.
+MODEL_TEXT_MAX = 200
+MODEL_MARK = "(Modelltext, ungeprüft)"
+_URL_RE = re.compile(r"(?:https?:|ftp:|file:|javascript:|data:|www\.)\S*|\S+://\S*", re.I)
+_BOOKKEEPING_RE = re.compile(r"(fortschritt|(?:ü|ue)bersicht)\s*:", re.I)
+
+
+def model_text(text, limit: int = MODEL_TEXT_MAX) -> str:
+    """One line of model-written text, safe to append to todo.md."""
+    import unicodedata
+    text = "".join(" " if unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") else c for c in str(text))
+    text = _URL_RE.sub("(Link entfernt)", text)
+    text = re.sub(r"[`<>\[\]\\„“”]", "", text)
+    text = _BOOKKEEPING_RE.sub(r"\1 -", text)
+    text = " ".join(text.split())
+    if len(text) > limit:
+        text = text[:limit - 1].rstrip() + "…"
+    return text
+
+
 def todo_line(appt: Appointment, thema: str, bild: str, quelle: "str | None") -> str:
     how = "laut Folien" if quelle == "folien" else "vermutet"
     return (f"- {appt.date:%Y-%m-%d} Wochenvorbereitung {appt.title} {appt.start:%H:%M}: "
-            f"Thema {how}: {thema}. {bild} [wv:{appt.id}]")
+            f"Thema {how}: „{model_text(thema)}“. „{model_text(bild)}“ {MODEL_MARK} [wv:{appt.id}]")
 
 
 def nach_todo_line(appt: Appointment, thema: str, bild: str, tab_id: str) -> str:
-    return (f"- {appt.date:%Y-%m-%d} Nachbereitung {appt.title} {appt.start:%H:%M}: {thema}. "
-            f"An Tab {tab_id} angehängt, nicht übergeben, nicht reviewt. {bild} [nb:{appt.id}]")
+    return (f"- {appt.date:%Y-%m-%d} Nachbereitung {appt.title} {appt.start:%H:%M}: „{model_text(thema)}“. "
+            f"An Tab {model_text(tab_id, 60)} angehängt, nicht übergeben, nicht reviewt. "
+            f"„{model_text(bild)}“ {MODEL_MARK} [nb:{appt.id}]")
 
 
 def frei_todo_line(appt: Appointment, thema: str, bild: str, tab_id: str) -> str:
-    return (f"- {appt.date:%Y-%m-%d} Wiederholungs-Tab {tab_id} (Frühlauf ohne Termin): {thema}. "
-            f"Nicht übergeben, nicht reviewt. {bild} [wv:{appt.id}]")
+    return (f"- {appt.date:%Y-%m-%d} Wiederholungs-Tab {model_text(tab_id, 60)} (Frühlauf ohne Termin): "
+            f"„{model_text(thema)}“. Nicht übergeben, nicht reviewt. „{model_text(bild)}“ {MODEL_MARK} "
+            f"[wv:{appt.id}]")
 
 
 def append_todo_line(course_dir: str, line: str) -> bool:

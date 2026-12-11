@@ -598,7 +598,10 @@ without a person. Invariants:
 
 - **The model never writes files.** It gets Read, Glob, Grep and named board tools and returns one
   JSON. The script validates it (`validate_result`) and writes state, cards and the `todo.md` line.
-  An invalid result writes nothing.
+  An invalid result writes nothing. The model's `thema`, `bild` and `tab_id` pass `model_text` on
+  the way into `todo.md` (one line, at most 200 characters, no control characters, backticks,
+  brackets, URLs or bookkeeping keys) and the line carries `MODEL_MARK`, because later sessions
+  with more tools read that file.
 - **The script selects the board, not the model.** `create_tab` takes no board and `select_board`
   is denied, so `_select_board` (main.py) calls `select_board` over HTTP with the run's bearer
   before the engine starts and fails the group unless the answer names the board. The board is
