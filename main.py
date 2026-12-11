@@ -452,6 +452,15 @@ def _claude_board_args() -> list[str]:
     return args
 
 
+# What an interactive opencode session asks the user before it does. The sessions read
+# StudOn material, which is untrusted, so nothing that changes files, runs commands,
+# fetches URLs or leaves the course folder happens without a yes. Key names as opencode
+# 2.5.1 parses its `permission` config: `bash` is its `shell` action, `edit` also
+# covers write and patch.
+INTERACTIVE_OPENCODE_PERMISSION = {"edit": "ask", "bash": "ask", "webfetch": "ask",
+                                   "external_directory": "ask"}
+
+
 def _backend_launch(prompt: str, workdir: str) -> list[str]:
     """The command prefix that starts the engine with `prompt` appended.
 
@@ -465,7 +474,10 @@ def _backend_launch(prompt: str, workdir: str) -> list[str]:
     if ENGINE == "claude":
         # --mcp-config and --settings take several values each, so they stand before
         # another flag, never last: the opening message is a positional argument.
+        # --permission-mode default: the session asks before edits and commands, even
+        # when the user's settings make auto or acceptEdits their default mode.
         return ["claude", *_claude_board_args(),
+                "--permission-mode", "default",
                 "--model", _select_model(), "--effort", _select_effort(),
                 "--append-system-prompt", prompt]
     instructions = [_prompt_file(prompt)]
@@ -478,6 +490,7 @@ def _backend_launch(prompt: str, workdir: str) -> list[str]:
     config: dict = {
         "instructions": instructions,
         "mcp": {"servers": {BOARD_MCP_NAME: {"type": "remote", "url": _board_mcp_url()}}},
+        "permission": dict(INTERACTIVE_OPENCODE_PERMISSION),
     }
     model = _select_model()
     if model != OPENCODE_STANDARD:

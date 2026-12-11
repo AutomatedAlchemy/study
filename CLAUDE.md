@@ -708,8 +708,12 @@ without a person. Invariants:
 - **The nvm PATH fix in `_launch_env()` is not optional.** A `.desktop` launch
   inherits the graphical session's PATH, which lacks the nvm bin dir where `claude`
   and `node` live — without it the icon opens a konsole that immediately closes.
-- **Permission mode is left at Claude Code's default.** The session's work — read
-  files, open PDFs — is read-only or user-approved.
+- **Interactive sessions ask before they change anything.** claude starts with
+  `--permission-mode default`, so a user whose settings default to auto or acceptEdits
+  still gets asked. opencode gets `INTERACTIVE_OPENCODE_PERMISSION` in its config:
+  `edit`, `bash`, `webfetch` and `external_directory` are `ask`. The key names are the
+  ones opencode 2.5.1 parses (`bash` becomes its `shell` action). Untested: whether the
+  user's own opencode config or an agent's `permission` block can loosen this again.
 
 ## Tests
 
