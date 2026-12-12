@@ -26,11 +26,15 @@ free and local models included. Without `--engine` and `STUDY_ENGINE`, `_initial
 picks opencode, claude only on a host with Claude Code and no opencode; only the
 openstudy entry has `default_autostart`. The README leads with openstudy. Models per
 engine: claude takes the Anthropic aliases; opencode also takes `standard`
-(`OPENCODE_STANDARD`, its default: the launch sets no model, so the user's opencode
-config decides) and any `provider/model` id. `_available_models` adds the `*-free` ids
-from `opencode models` to the `o` cycle, `full=True` (the `O` menu) every id. Effort
-goes into the config as `variant` only for the Anthropic aliases, whose variants are
-known.
+(`OPENCODE_STANDARD`: the launch sets no model, so the user's opencode config
+decides) and any `provider/model` id. A fresh opencode registry picks `gemini`
+(`OPENCODE_DEFAULT_MODEL`); the last pick then sticks. `_available_models` always
+lists the aliases (`_OPENCODE_MODEL_IDS`: `gemini`/`neon`/`carbon` = Gemini 4
+Hydrogen/Neon/Carbon, `haiku`, `sonnet`, `opus`; no `fable`), whether or not opencode
+lists them, then `standard`, the ids added with `--add-model` (`extra_models`, per
+engine), and the `*-free` ids from `opencode models`; `full=True` (the `O` menu) adds
+every id. Effort goes into the config as `variant` only for the aliases, whose
+variants are known (the Gemini ones clamp `max` to `xhigh`).
 
 Env: `STUDY_*` first, then `STUDYCLAUDE_*`, then `OPENSTUDY_*` (`_env`), for one release.
 The sections below were written for studyclaude and still say Claude Code, `--append-system-prompt`

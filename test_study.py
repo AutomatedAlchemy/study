@@ -235,7 +235,7 @@ def test_model_picker_and_registry_tolerance():
     # a model this build does not know (an old registry) falls back, never crashes
     m._set_model("deepseek-ai/DeepSeek-V4-Flash-0731")
     assert m._current_model() == m.DEFAULT_MODEL
-    assert m._OPENCODE_MODEL_IDS.keys() == set(m._ANTHROPIC_MODELS)
+    assert m._OPENCODE_MODEL_IDS.keys() == {"opus", "sonnet", "haiku", "gemini", "neon", "carbon"}
 
 
 def test_quickie_streak_arithmetic():
@@ -909,7 +909,7 @@ def test_opencode_launch_argv(tmp_path, monkeypatch):
     assert "-m" not in argv
     assert "--prompt" in argv
     cfg = json.loads(argv[1].split("=", 1)[1])
-    assert "model" not in cfg                                # fresh: opencode's own config decides
+    assert cfg["model"]["model"] == "gemini-4-hydrogen"      # fresh: Gemini 4 Hydrogen
     assert len(cfg["instructions"]) == 1 and Path(cfg["instructions"][0]).is_file()
 
 
@@ -922,25 +922,59 @@ def test_opencode_takes_an_alias_or_any_provider_model_id(tmp_path, monkeypatch)
     ws = _courses(tmp_path, "a")[0]
     m._set_model("opus")
     assert _oc_model(ws) == {"providerID": "anthropic", "model": "claude-opus-5-5", "variant": "medium"}
+    m._set_model("gemini")
+    assert _oc_model(ws) == {"providerID": "google", "model": "gemini-4-hydrogen", "variant": "medium"}
+    m._set_effort("max")
+    assert _oc_model(ws) == {"providerID": "google", "model": "gemini-4-hydrogen", "variant": "xhigh"}
+    m._set_effort("medium")
+    m._set_model("fable")                                     # fable is not offered under opencode
+    assert m._current_model() == m.OPENCODE_DEFAULT_MODEL
+    m._set_model("standard")
+    assert m._current_model() == m.OPENCODE_STANDARD and _oc_model(ws) is None
     m._set_model("opencode/some-model-free")                 # no effort variant for foreign ids
     assert _oc_model(ws) == {"providerID": "opencode", "model": "some-model-free"}
     m._set_model("lmstudio/qwen/qwen3-8b")                   # the model part may hold a slash
     assert _oc_model(ws) == {"providerID": "lmstudio", "model": "qwen/qwen3-8b"}
     m._set_model("not a model")
-    assert m._current_model() == m.OPENCODE_STANDARD and _oc_model(ws) is None
+    assert m._current_model() == m.OPENCODE_DEFAULT_MODEL
 
 
 def test_opencode_model_lists(monkeypatch):
     monkeypatch.setattr(m, "ENGINE", "opencode")
     monkeypatch.setattr(m, "_opencode_models", lambda: [
-        "anthropic/claude-opus-5-5", "openai/gpt-5", "opencode/a-free", "opencode/big"])
-    assert m._available_models() == ["standard", "opus", "sonnet", "haiku", "fable", "opencode/a-free"]
+        "anthropic/claude-opus-5-5", "google/gemini-4-hydrogen",
+        "openai/gpt-5", "opencode/a-free", "opencode/big"])
+    aliases = ["gemini", "neon", "carbon", "haiku", "sonnet", "opus"]
+    assert m._available_models() == [*aliases, "standard", "opencode/a-free"]
     full = m._available_models(full=True)
-    assert full[:5] == ["standard", "opus", "sonnet", "haiku", "fable"]
-    assert {"openai/gpt-5", "opencode/big"} <= set(full) and "anthropic/claude-opus-5-5" not in full
+    assert full[:7] == [*aliases, "standard"]
+    assert "fable" not in full
+    assert {"openai/gpt-5", "opencode/big"} <= set(full)
+    assert "anthropic/claude-opus-5-5" not in full and "google/gemini-4-hydrogen" not in full
     assert m._model_label("standard") == "opencode-Standard"
+    assert m._model_label("gemini") == "Gemini 4 Hydrogen"
+    assert m._model_label("neon") == "Gemini 4 Neon" and m._model_label("carbon") == "Gemini 4 Carbon"
+    # the aliases are offered even when opencode lists none of them
+    monkeypatch.setattr(m, "_opencode_models", lambda: [])
+    assert m._available_models()[:6] == aliases
     monkeypatch.setattr(m, "ENGINE", "claude")
     assert m._available_models() == list(m._ANTHROPIC_MODELS)
+    assert "fable" in m._available_models() and "gemini" not in m._available_models()
+
+
+def test_add_and_remove_a_model(monkeypatch):
+    monkeypatch.setattr(m, "ENGINE", "opencode")
+    monkeypatch.setattr(m, "_opencode_models", lambda: [])
+    with pytest.raises(ValueError):
+        m._add_model("not a model")
+    m._add_model("openai/gpt-5")
+    assert m._current_model() == "openai/gpt-5"
+    assert "openai/gpt-5" in m._available_models()
+    m._add_model("openai/gpt-5")                              # no duplicate
+    assert m._extra_models() == ["openai/gpt-5"]
+    assert m._remove_model("openai/gpt-5") and not m._remove_model("openai/gpt-5")
+    assert "openai/gpt-5" not in m._available_models()
+    assert m._current_model() == m.OPENCODE_DEFAULT_MODEL
 
 
 def test_opencode_gets_the_course_claude_md_as_instructions(tmp_path, monkeypatch):
@@ -985,13 +1019,13 @@ def test_engine_flag_selects_the_engine(tmp_path, monkeypatch, capsys):
 def test_model_effort_and_medium_are_kept_per_engine(monkeypatch):
     m._set_model("sonnet"); m._set_effort("high"); m._set_medium("board")
     monkeypatch.setattr(m, "ENGINE", "opencode")
-    assert (m._current_model(), m._current_effort(), m._current_medium()) == ("standard", "medium", "xournalpp")
-    m._set_model("fable")
+    assert (m._current_model(), m._current_effort(), m._current_medium()) == ("gemini", "medium", "xournalpp")
+    m._set_model("gemini")
     monkeypatch.setattr(m, "ENGINE", "claude")
     assert (m._current_model(), m._current_effort(), m._current_medium()) == ("sonnet", "high", "board")
     on_disk = json.loads(m._registry_path().read_text(encoding="utf-8"))
     assert on_disk["engines"]["claude"] == {"model": "sonnet", "effort": "high", "medium": "board"}
-    assert on_disk["engines"]["opencode"] == {"model": "fable"}
+    assert on_disk["engines"]["opencode"] == {"model": "gemini"}
     assert not {"model", "effort", "medium"} & set(on_disk)
 
 

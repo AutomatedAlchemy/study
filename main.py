@@ -279,6 +279,9 @@ _ANTHROPIC_MODEL_LABELS = {
     "sonnet": "Sonnet",
     "haiku": "Haiku",
     "fable": "Fable",
+    "gemini": "Gemini 4 Hydrogen",
+    "neon": "Gemini 4 Neon",
+    "carbon": "Gemini 4 Carbon",
 }
 # What a fresh registry launches with. Opus at medium is the deliberate default
 # (user, 2026-09-16), replacing the old `auto` tier lookup: the pick is set in
@@ -291,11 +294,18 @@ _EFFORT_LABELS = {e: e for e in _EFFORTS}
 
 # opencode model ids per menu alias. The registry keeps the short alias.
 _OPENCODE_MODEL_IDS = {
-    "opus": "anthropic/claude-opus-5-5",
-    "sonnet": "anthropic/claude-sonnet-5-5",
+    "gemini": "google/gemini-4-hydrogen",
+    "neon": "google/gemini-4-neon",
+    "carbon": "google/gemini-4-carbon",
     "haiku": "anthropic/claude-haiku-5-5",
-    "fable": "anthropic/claude-fable-5-1",
+    "sonnet": "anthropic/claude-sonnet-5-5",
+    "opus": "anthropic/claude-opus-5-5",
 }
+# Offered in every openstudy menu whether or not opencode lists them. The Gemini
+# ones cap `max` effort at `xhigh`.
+_GEMINI_ALIASES = ("gemini", "neon", "carbon")
+# What a fresh registry picks under opencode; after that the last pick sticks.
+OPENCODE_DEFAULT_MODEL = "gemini"
 # opencode's own pick: the launch sets no model, so the one in the user's opencode
 # config (any provider, a free one included) applies. The opencode engine's default.
 OPENCODE_STANDARD = "standard"
@@ -303,15 +313,15 @@ _OPENCODE_ID = re.compile(r"^[\w.-]+/\S+$")
 
 
 def _default_model() -> str:
-    return DEFAULT_MODEL if ENGINE == "claude" else OPENCODE_STANDARD
+    return DEFAULT_MODEL if ENGINE == "claude" else OPENCODE_DEFAULT_MODEL
 
 
 def _known_model(model: str) -> bool:
-    """claude takes the Anthropic aliases; opencode also `standard` and any
-    `provider/model` id."""
-    if model in _ANTHROPIC_MODELS:
-        return True
-    return ENGINE != "claude" and (model == OPENCODE_STANDARD or bool(_OPENCODE_ID.match(model)))
+    """claude takes the Anthropic aliases; opencode takes its own aliases,
+    `standard` and any `provider/model` id."""
+    if ENGINE == "claude":
+        return model in _ANTHROPIC_MODELS
+    return model in _OPENCODE_MODEL_IDS or model == OPENCODE_STANDARD or bool(_OPENCODE_ID.match(model))
 
 
 def _opencode_models() -> list[str]:
@@ -328,14 +338,18 @@ def _opencode_models() -> list[str]:
 def _available_models(full: bool = False) -> list[str]:
     """The models to pick from: the `o` cycle, or with ``full`` the `O` menu.
 
-    claude: the Anthropic aliases. opencode: `standard`, the aliases and the free
-    models (`*-free`) from `opencode models`; ``full`` lists every model it reaches.
+    claude: the Anthropic aliases. opencode: its aliases (always, listed by opencode
+    or not), `standard`, the models added with `--add-model`, and the free models
+    (`*-free`) from `opencode models`; ``full`` lists every model it reaches.
     The current pick is always included.
     """
-    models: list[str] = list(_ANTHROPIC_MODELS)
-    if ENGINE != "claude":
-        found = [mid for mid in _opencode_models() if mid not in _OPENCODE_MODEL_IDS.values()]
-        models = [OPENCODE_STANDARD, *models,
+    if ENGINE == "claude":
+        models: list[str] = list(_ANTHROPIC_MODELS)
+    else:
+        taken = set(_OPENCODE_MODEL_IDS.values())
+        extra = _extra_models()
+        found = [mid for mid in _opencode_models() if mid not in taken and mid not in extra]
+        models = [*_OPENCODE_MODEL_IDS, OPENCODE_STANDARD, *extra,
                   *(mid for mid in found if full or mid.endswith("-free"))]
     current = _current_model()
     if current and current not in models:
@@ -470,8 +484,11 @@ def _backend_launch(prompt: str, workdir: str) -> list[str]:
         provider, name = _OPENCODE_MODEL_IDS.get(model, model).split("/", 1)
         config["model"] = {"providerID": provider, "model": name}
         if model in _OPENCODE_MODEL_IDS:
-            # Effort variants are known for the Anthropic aliases only.
-            config["model"]["variant"] = _select_effort()
+            # Effort variants are known for the menu aliases only.
+            effort = _select_effort()
+            if model in _GEMINI_ALIASES and effort == "max":
+                effort = "xhigh"
+            config["model"]["variant"] = effort
     return [
         "env", f"OPENCODE_CONFIG_CONTENT={json.dumps(config, ensure_ascii=False)}",
         "opencode", "--standalone",
@@ -604,6 +621,41 @@ def _current_effort() -> str:
     """The picked effort from the registry, else the default."""
     raw = str(_load_registry().get("effort") or "").strip().lower()
     return raw if raw in _EFFORTS else DEFAULT_EFFORT
+
+
+def _extra_models() -> list[str]:
+    """The `provider/model` ids the user added with `--add-model` (this engine)."""
+    raw = _load_registry().get("extra_models")
+    return [m for m in raw if isinstance(m, str) and _OPENCODE_ID.match(m)] if isinstance(raw, list) else []
+
+
+def _add_model(model: str) -> str:
+    """Add a `provider/model` id to the short list and pick it."""
+    if not _OPENCODE_ID.match(model):
+        raise ValueError(f"not a provider/model id: {model!r} (see `opencode models`)")
+    data = _load_registry()
+    extra = [m for m in (data.get("extra_models") or []) if isinstance(m, str)]
+    if model not in extra and model not in _OPENCODE_MODEL_IDS.values():
+        extra.append(model)
+    data["extra_models"] = extra
+    data["model"] = model
+    data.pop(_GUARD_RESTORE_KEY, None)
+    _save_registry(data)
+    return model
+
+
+def _remove_model(model: str) -> bool:
+    """Drop an id added with `--add-model`; the pick falls back if it was this one."""
+    data = _load_registry()
+    extra = [m for m in (data.get("extra_models") or []) if isinstance(m, str)]
+    if model not in extra:
+        return False
+    extra.remove(model)
+    data["extra_models"] = extra
+    if data.get("model") == model:
+        data["model"] = _default_model()
+    _save_registry(data)
+    return True
 
 
 def _set_model(model: str) -> str:
@@ -1113,7 +1165,7 @@ def _registry_path() -> Path:
 # Settings that depend on the engine. In memory they sit at the top level of the
 # registry dict (the menu reads and writes `data["model"]` and so on) for the
 # active engine; on disk they live under `engines.<engine>`.
-_ENGINE_KEYS = ("model", "effort", "medium")
+_ENGINE_KEYS = ("model", "effort", "medium", "extra_models")
 
 
 def _atomic_write(p: Path, payload: dict) -> None:
@@ -3918,9 +3970,14 @@ def _main() -> int:
                         help="set the working medium the sessions use (xournalpp | board); "
                              "also toggled in the menu with `m`")
     parser.add_argument("--set-model", metavar="MODEL", dest="set_model", default=None,
-                        help="set the model the sessions launch with: opus, sonnet, fable; with "
-                             "opencode also `standard` (opencode's own config) or any provider/model "
-                             "id from `opencode models`; also switched in the menu with `o` / `O`")
+                        help="set the model the sessions launch with: opus, sonnet, haiku, fable "
+                             "(studyclaude) / gemini, neon, carbon, haiku, sonnet, opus (openstudy); with opencode also `standard` "
+                             "(opencode's own config) or any provider/model id from `opencode models`; "
+                             "also switched in the menu with `o` / `O`")
+    parser.add_argument("--add-model", metavar="PROVIDER/MODEL", dest="add_model", default=None,
+                        help="openstudy: add a model id from `opencode models` to the `o` list and pick it")
+    parser.add_argument("--remove-model", metavar="PROVIDER/MODEL", dest="remove_model", default=None,
+                        help="openstudy: drop a model added with --add-model")
     parser.add_argument("--set-effort", metavar="EFFORT", dest="set_effort", default=None,
                         choices=list(_EFFORTS),
                         help="set the effort the sessions launch with (low | medium | high | xhigh | max); "
@@ -4058,6 +4115,22 @@ def _main() -> int:
     if args.set_model:
         _set_model(args.set_model)
         print("Modell:", _model_label(_current_model()))   # an unknown name shows its fallback
+        return 0
+    if args.add_model or args.remove_model:
+        if ENGINE == "claude":
+            print("--add-model / --remove-model are for openstudy (opencode engine).")
+            return 1
+        if args.add_model:
+            try:
+                _add_model(args.add_model)
+            except ValueError as exc:
+                print(exc)
+                return 1
+            if _opencode_models() and args.add_model not in _opencode_models():
+                print(f"Hinweis: opencode listet {args.add_model} nicht (Provider eingerichtet?).")
+            print("Modell:", _model_label(_current_model()))
+        else:
+            print("entfernt" if _remove_model(args.remove_model) else "nicht in der Liste")
         return 0
     if args.set_effort:
         print("Effort:", _EFFORT_LABELS[_set_effort(args.set_effort)])

@@ -66,13 +66,31 @@ says what is missing, and the tool still runs by path.
 
 | Engine | Choices | Default |
 |---|---|---|
-| `openstudy` | `opencode-Standard` (whatever your opencode config uses), Opus / Sonnet / Fable, every free model, and with `O` every model `opencode models` lists | opencode-Standard |
-| `studyclaude` | Opus / Sonnet / Fable | Opus |
+| `openstudy` | Gemini 4 Hydrogen (`gemini`), Neon (`neon`), Carbon (`carbon`), Haiku, Sonnet, Opus, `opencode-Standard` (whatever your opencode config uses), models you added, every free model, and with `O` every model `opencode models` lists | Gemini 4 Hydrogen, then the last pick |
+| `studyclaude` | Opus / Sonnet / Haiku / Fable | Opus |
 
 `o` cycles through the short list, `O` opens the full one, and `--set-model` takes
 the same names or any `provider/model` id, e.g.
 `openstudy --set-model opencode/<name>-free`. Effort (`e`, `--set-effort`) applies
-to the Claude models; with any other model opencode uses the model's own setting.
+to the six named models (the Gemini ones cap `max` at `xhigh`); with any other model
+opencode uses the model's own setting.
+
+The six named models are always in the list, even when opencode does not list them
+(a provider you have not set up, e.g. `google`). Picking one then fails at launch, so
+configure the provider first (`opencode auth login`, or the provider's API key).
+The pick is saved per engine and reused at the next start; only a fresh registry
+starts on Gemini 4 Hydrogen.
+
+**Adding a model that is missing:**
+
+```
+opencode models | grep -i <name>                   # find the exact provider/model id
+openstudy --add-model openai/gpt-5                 # adds it to the `o` list and picks it
+openstudy --remove-model openai/gpt-5              # takes it out again
+```
+
+`--add-model` warns when opencode does not list the id. To change which models the
+six names point to, edit `_OPENCODE_MODEL_IDS` in `main.py`.
 Claude Opus at `medium` effort is the deliberate choice for `studyclaude`: the loop
 is interactive tutoring, where latency is felt more than reasoning depth helps.
 
