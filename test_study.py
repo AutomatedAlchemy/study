@@ -868,9 +868,14 @@ def test_set_model_and_effort_drop_the_guard_restore_note(monkeypatch):
 def test_unattended_run_uses_sonnet_when_the_week_is_nearly_used_up(monkeypatch, pct, model):
     monkeypatch.setattr(m, "_weekly_percent", lambda: pct)
     monkeypatch.setattr(m, "_wv_log", lambda line: None)
-    cfg = types.SimpleNamespace(model="fable")
+    cfg = types.SimpleNamespace(model="fable", effort=None)
     m._wv_save_budget(cfg, "abend")
     assert cfg.model == model
+    argv, _ = m._backend_headless("p", "/tmp", None, "go", model=cfg.model, effort=cfg.effort)
+    assert argv[argv.index("--model") + 1] == model
+    assert ("--effort" in argv) == (model == "sonnet")
+    if model == "sonnet":
+        assert argv[argv.index("--effort") + 1] == "medium"
 
 
 def test_usage_guard_stays_out_when_usage_is_unknown_or_engine_is_opencode(monkeypatch):

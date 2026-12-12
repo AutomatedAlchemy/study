@@ -61,6 +61,7 @@ class Config:
     exceptions: list = field(default_factory=list)
     engine: "str | None" = None
     model: "str | None" = None
+    effort: "str | None" = None     # set by the weekly budget guard only; None = claude's default
     link_var: str = "BOARD_LINK"
     budget_usd: "float | None" = None               # None: no cost cap (subscription); timeout_s still ends a run
     timeout_s: int = 900                            # per appointment: a board run with n appointments gets n times this (group_timeout)

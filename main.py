@@ -550,7 +550,8 @@ _HEADLESS_CONFINE = ("--restricted",)
 
 
 def _backend_headless(prompt: str, workdir: str, bearer: "str | None", message: str, *,
-                      model: "str | None" = None, budget: "float | None" = None,
+                      model: "str | None" = None, effort: "str | None" = None,
+                      budget: "float | None" = None,
                       add_dirs: "list[str] | None" = None,
                       persist: bool = True) -> "tuple[list[str], dict]":
     """(argv, extra env) of one unattended run (Wochenvorbereitung). claude only.
@@ -568,9 +569,10 @@ def _backend_headless(prompt: str, workdir: str, bearer: "str | None", message: 
     if ENGINE != "claude":
         raise RuntimeError(UNATTENDED_OPENCODE_REFUSED)
     model = model or _select_model()
+    effort_args = ["--effort", effort] if effort else []
     if bearer is None:
         argv = ["claude", "-p", message, *_HEADLESS_CONFINE, "--permission-mode", "dontAsk",
-                "--model", model, "--strict-mcp-config", "--append-system-prompt", prompt,
+                "--model", model, *effort_args, "--strict-mcp-config", "--append-system-prompt", prompt,
                 "--output-format", "json"] + (["--max-budget-usd", str(budget)] if budget else [])
         if add_dirs:
             argv += ["--add-dir", *add_dirs]
@@ -578,7 +580,7 @@ def _backend_headless(prompt: str, workdir: str, bearer: "str | None", message: 
     entry = {"mcpServers": {BOARD_MCP_NAME: _headless_board_entry(bearer)}}
     mcp = _write_private_json(entry) if persist else "<mcp-config file>"
     argv = ["claude", "-p", message, *_HEADLESS_CONFINE, "--permission-mode", "dontAsk",
-            "--model", model, "--strict-mcp-config", "--append-system-prompt", prompt,
+            "--model", model, *effort_args, "--strict-mcp-config", "--append-system-prompt", prompt,
             "--output-format", "json"] + (["--max-budget-usd", str(budget)] if budget else [])
     # Variadic flags go last, so nothing after them is swallowed.
     if add_dirs:
@@ -3755,7 +3757,7 @@ def _wv_muster_cards(cfg: "wv.Config", now: datetime, feed: str, dry_run: bool) 
         patterns = wv.active_patterns(course)
         message = wv.muster_message(course, since, list(state.get("abgedeckt") or []))
         argv, env = _backend_headless(wv.MUSTER_PROMPT, course, None, message, model=cfg.model,
-                                      budget=cfg.budget_usd, persist=not dry_run, add_dirs=[course])
+                                      effort=cfg.effort, budget=cfg.budget_usd, persist=not dry_run, add_dirs=[course])
         if dry_run:
             print(f"\n=== Fehlermuster-Karten {kurs}: Belege ab {since:%Y-%m-%d %H:%M}, "
                   f"{len(patterns)} Muster ===\n--- Auftrag ---\n{message}")
@@ -3800,12 +3802,12 @@ def _wv_muster_cards(cfg: "wv.Config", now: datetime, feed: str, dry_run: bool) 
 
 
 def _wv_save_budget(cfg: "wv.Config", phase: str) -> None:
-    """Run on Sonnet while less than 10 % of the weekly Claude limit remains (user,
+    """Run on Sonnet at medium while less than 10 % of the weekly Claude limit remains (user,
     2026-12-12). An unreadable usage changes nothing."""
     pct = _weekly_percent()
-    if pct is not None and pct >= USAGE_HALT_PERCENT and cfg.model != _GUARD_MODEL:
-        _wv_log(f"{phase}: Wochenlimit zu {pct:.0f} % verbraucht, Lauf auf {_GUARD_MODEL} statt {cfg.model}")
-        cfg.model = _GUARD_MODEL
+    if pct is not None and pct >= USAGE_HALT_PERCENT:
+        _wv_log(f"{phase}: Wochenlimit zu {pct:.0f} % verbraucht, Lauf auf {_GUARD_MODEL}/{_GUARD_EFFORT}")
+        cfg.model, cfg.effort = _GUARD_MODEL, _GUARD_EFFORT
 
 
 def _wochenvorbereitung_main(args) -> int:
@@ -3864,7 +3866,7 @@ def _wochenvorbereitung_main(args) -> int:
             message = wv.build_task_message(group, now, cfg, _course_dossier, feed)
             argv, env = _backend_headless(
                 prompt, str(cfg.material_root), "<bearer>" if board in board_groups else None, message,
-                model=cfg.model, budget=cfg.budget_usd, persist=False, add_dirs=_wv_add_dirs(cfg, group, source))
+                model=cfg.model, effort=cfg.effort, budget=cfg.budget_usd, persist=False, add_dirs=_wv_add_dirs(cfg, group, source))
             print(f"\n=== Board {board}: {len(group)} Termin(e) ===")
             print("--- Prompt ---\n" + prompt)
             print("--- Auftrag ---\n" + message)
@@ -3911,7 +3913,7 @@ def _wochenvorbereitung_main(args) -> int:
             p.notes = _wv_note_refs(cfg, p, render=True)
         message = wv.build_task_message(group, now, cfg, _course_dossier, feed)
         argv, env = _backend_headless(
-            prompt, str(cfg.material_root), bearer, message, model=cfg.model, budget=cfg.budget_usd,
+            prompt, str(cfg.material_root), bearer, message, model=cfg.model, effort=cfg.effort, budget=cfg.budget_usd,
             add_dirs=_wv_add_dirs(cfg, group, source))
         try:
             out = _wv_run_engine(argv, env, str(cfg.material_root), wv.group_timeout(cfg.timeout_s, len(group)))
