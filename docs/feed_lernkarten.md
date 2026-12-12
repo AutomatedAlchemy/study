@@ -95,6 +95,10 @@ Das Wort steht weder in `front` noch sonst auf der Vorderseite.
 - `options` und `scale` sind bei `word` nicht erlaubt.
 
 Lern-Sessions schreiben seit 2026-11-26 keine Karten mehr (User): die automatischen Läufe schreiben sie.
+Ausnahme (User, 2026-11-26): die gespeicherten Modi „Nachschub Vorlesungen“, „Nachschub Fehlermuster“ und „Nachschub Wiederholung“
+schreiben auf Wunsch neue Dateien nach `lernkarten/<Kurs>/` (Kürzel `nv`, `nf`, `nw` im Dateinamen und in den ids), nie in `VL-*` oder `WH-*`.
+Sie halten sich an diesen Vertrag und prüfen jede Karte vor dem Ablegen mit `cardlib.validate_card`. Ihre Anleitung steht im Modus selbst.
+Seit 2026-12-02 (User) gilt dieselbe Ausnahme für den Modus „Nachschub Kernthemen“ (Kürzel `nk`): Karten zu den Kernthemen des Lernplans `Lernloops/Lernplan_WS2627.md`, auch für Kurse ohne Vorlesungstermin (MatWiss_I_Wiederholung).
 Die Regeln unten galten für die Karten, die eine Session schrieb, und bleiben für Karten mit `muster`:
 - 1 bis 2 Karten je Review, nur zu einem Fehler, der in diesem Review als Beleg gebucht wurde.
 - Ein Distraktor ist der falsche Weg, den der User wirklich gegangen ist (Zitat aus dem Beleg).
