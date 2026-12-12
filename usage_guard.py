@@ -200,12 +200,23 @@ def peak_percent(usage: dict) -> "float | None":
     return max(values) if values else None
 
 
-def current_percent() -> "float | None":
-    """The peak usage percent right now, or None when it cannot be read."""
+def weekly_percent(usage: dict) -> "float | None":
+    """Percent of the all-models weekly limit in a usage reply."""
+    for lim in usage.get("limits") or []:
+        if isinstance(lim, dict) and lim.get("kind") == "weekly_all" and lim.get("percent") is not None:
+            return float(lim["percent"])
+    week = usage.get("seven_day")
+    if isinstance(week, dict) and week.get("utilization") is not None:
+        return float(week["utilization"])
+    return None
+
+
+def current_percent(read=peak_percent) -> "float | None":
+    """The usage percent right now (`read` picks which), or None when it cannot be read."""
     token = access_token()
     if not token:
         return None
     try:
-        return peak_percent(_get_json(USAGE_URL, token))
+        return read(_get_json(USAGE_URL, token))
     except (OSError, ValueError):
         return None

@@ -3099,6 +3099,10 @@ def _usage_percent() -> "float | None":
     return usage_guard.current_percent()
 
 
+def _weekly_percent() -> "float | None":
+    return usage_guard.current_percent(usage_guard.weekly_percent)
+
+
 def _apply_usage_guard(data: dict) -> "float | None":
     """Check usage before the menu opens; returns the percent when the guard holds,
     else None. Only the claude engine runs on the subscription. An unreadable
@@ -3795,6 +3799,15 @@ def _wv_muster_cards(cfg: "wv.Config", now: datetime, feed: str, dry_run: bool) 
     return failed
 
 
+def _wv_save_budget(cfg: "wv.Config", phase: str) -> None:
+    """Run on Sonnet while less than 10 % of the weekly Claude limit remains (user,
+    2026-12-12). An unreadable usage changes nothing."""
+    pct = _weekly_percent()
+    if pct is not None and pct >= USAGE_HALT_PERCENT and cfg.model != _GUARD_MODEL:
+        _wv_log(f"{phase}: Wochenlimit zu {pct:.0f} % verbraucht, Lauf auf {_GUARD_MODEL} statt {cfg.model}")
+        cfg.model = _GUARD_MODEL
+
+
 def _wochenvorbereitung_main(args) -> int:
     phase = args.wochenvorbereitung
     try:
@@ -3875,6 +3888,8 @@ def _wochenvorbereitung_main(args) -> int:
     except wv.ConfigError as exc:
         print(f"Wochenvorbereitung: {exc}", file=sys.stderr)
         return 2
+    if groups or (phase == "morgen" and cfg.muster and feed and not args.termin):
+        _wv_save_budget(cfg, phase)
     failed = steps_failed
     prompt = _wv_prompt()
     for note in source.notes:
