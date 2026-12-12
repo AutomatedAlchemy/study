@@ -72,11 +72,9 @@ def _courses(tmp_path, *names):
 
 # ---- guards --------------------------------------------------------------
 
-def test_no_personal_paths_and_no_builtin_default():
+def test_no_personal_paths_and_no_builtin_default(find_private):
     """A fresh clone must not know anyone's study folders."""
-    src = MAIN.read_text(encoding="utf-8")
-    for leaked in ("ExamPrep", "/home/user", "Cloud/Docs"):
-        assert leaked not in src, f"personal path leaked into main.py: {leaked}"
+    assert find_private(MAIN.read_text(encoding="utf-8")) == []
     assert m._resolve_workspace(None) is None
     data = m._ensure_default(m._load_registry())
     assert data["workspaces"] == [] and data["default"] is None

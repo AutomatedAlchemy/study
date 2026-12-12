@@ -511,13 +511,9 @@ def test_setter_stores_in_registry(env, monkeypatch, capsys):
 
 
 # --- hygiene --------------------------------------------------------------------------
-def test_no_personal_paths_in_the_new_module_and_templates():
+def test_no_personal_paths_in_the_new_module_and_templates(find_private):
     for path in [HERE / "wochenvorbereitung.py", *(HERE / "templates" / "systemd").glob("*")]:
-        text = path.read_text(encoding="utf-8")
-        for leaked in ("/home/user", "Cloud/Docs", "ExamPrep", "HostA",
-                       "HostB", "HostC", "Firstname"):
-            assert leaked not in text, f"{leaked} in {path.name}"
-        assert not re.search(r"\bprob\b", text), f"user name in {path.name}"
+        assert find_private(path.read_text(encoding="utf-8")) == [], path.name
 
 
 # --- feedkit adapter (a fake feedkit written by the test) ------------------------------

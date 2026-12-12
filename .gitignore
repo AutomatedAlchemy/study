@@ -1,6 +1,7 @@
 # Your course list — tool-local mutable state, never committed.
 data/registry.json
 data/wochenplan.md
+data/private_terms.txt
 data/*.sync-conflict-*
 data/icon.svg
 data/*.pre-courses
