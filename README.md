@@ -82,8 +82,18 @@ mounts a temporary folder with `--add-dir`: a plugin there carries the tutor pro
 as a rule and the Tutor Board MCP server, and the course's `CLAUDE.md` is linked in
 as `GEMINI.md`. Your own agy config stays untouched. `--settings` resets the agent
 mode to `default`, so the session asks before edits and shell commands (agy's own
-default is auto). Log in to the board with `/mcp`. It is not pre-ticked in the
-installer; `--install` still adds the `studygemini` alias.
+default is auto).
+
+The Tutor Board under agy uses a bearer token, not the OAuth login: agy's redirect
+address is not allowed by the board. At every launch the session reads the board link
+(`BOARD_LINK`) from the env file of the Wochenvorbereitung (registry key
+`wochenvorbereitung`: `env_file`, default `~/.config/study/wochenvorbereitung.env`;
+`link_var`), trades it for a token and writes the token into the session's
+`mcp_config.json` (mode 600, in `$XDG_RUNTIME_DIR/study`, outside the repo). agy does not
+expand variables in headers, so the value has to sit in the file. Without a link, or
+when the trade fails, the board is left out, the session starts anyway and one line says
+so. Session folders older than a day are removed at the next start. It is not pre-ticked
+in the installer; `--install` still adds the `studygemini` alias.
 
 The six named models are always in the list, even when opencode does not list them
 (a provider you have not set up, e.g. `google`). Picking one then fails at launch, so

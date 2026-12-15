@@ -1207,9 +1207,83 @@ def test_gemini_launch_argv(tmp_path, monkeypatch):
     assert json.loads((plugin / "plugin.json").read_text())["name"] == "study"
     assert (plugin / "rules" / "AGENTS.md").read_text() == "PROMPT TEXT"
     mcp = json.loads((plugin / "mcp_config.json").read_text())
-    assert mcp["mcpServers"][m.BOARD_MCP_NAME]["url"] == m._board_mcp_url()
+    assert m.BOARD_MCP_NAME not in mcp["mcpServers"]          # no board link on this host
     assert (sess / "GEMINI.md").read_text() == "course rules"
     assert (sess.parent.stat().st_mode & 0o077) == 0
+
+
+def _board_env(tmp_path, monkeypatch, link="https://example.invalid/L1NK", token="T0KEN-abc"):
+    """A Wochenvorbereitung env file with a fake link and a mocked token trade."""
+    env = tmp_path / "wv.env"
+    env.write_text(f"BOARD_LINK={link}\n", encoding="utf-8")
+    env.chmod(0o600)
+    m._save_registry({"workspaces": [], "default": None,
+                      "wochenvorbereitung": {"env_file": str(env)}})
+    calls = []
+    def fake(l):
+        calls.append(l)
+        return token
+    monkeypatch.setattr(m, "_fetch_bearer", fake)
+    return env, calls
+
+
+def test_agy_board_gets_a_bearer_header_in_a_private_file(tmp_path, monkeypatch, capsys):
+    _board_env(tmp_path, monkeypatch)
+    ws, argv = _agy_argv(tmp_path, monkeypatch)
+    cfg = Path(argv[argv.index("--add-dir") + 1]) / ".agents" / "plugins" / "study" / "mcp_config.json"
+    entry = json.loads(cfg.read_text())["mcpServers"][m.BOARD_MCP_NAME]
+    assert entry["headers"] == {"Authorization": "Bearer T0KEN-abc"}
+    assert entry["url"] == m._board_mcp_url()
+    assert (cfg.stat().st_mode & 0o777) == 0o600
+    out = capsys.readouterr()
+    assert "T0KEN" not in out.out + out.err and "L1NK" not in out.out + out.err
+    assert "T0KEN" not in " ".join(argv)
+
+
+def test_agy_board_config_is_rewritten_at_every_launch(tmp_path, monkeypatch):
+    env, calls = _board_env(tmp_path, monkeypatch)
+    ws, argv = _agy_argv(tmp_path, monkeypatch)
+    cfg = Path(argv[argv.index("--add-dir") + 1]) / ".agents" / "plugins" / "study" / "mcp_config.json"
+    monkeypatch.setattr(m, "_fetch_bearer", lambda l: "SECOND-TOKEN")
+    argv2 = m._backend_launch("PROMPT TEXT", ws)
+    assert argv2[argv2.index("--add-dir") + 1] == argv[argv.index("--add-dir") + 1]   # same folder
+    assert "SECOND-TOKEN" in cfg.read_text() and "T0KEN-abc" not in cfg.read_text()
+    assert (cfg.stat().st_mode & 0o777) == 0o600
+    assert calls == ["https://example.invalid/L1NK"]
+
+
+@pytest.mark.parametrize("case", ["no_file", "no_key", "open_mode", "fetch_fails"])
+def test_agy_without_a_usable_link_leaves_the_board_out(tmp_path, monkeypatch, capsys, case):
+    env, _ = _board_env(tmp_path, monkeypatch)
+    if case == "no_file":
+        env.unlink()
+    elif case == "no_key":
+        env.write_text("OTHER=1\n", encoding="utf-8")
+    elif case == "open_mode":
+        env.chmod(0o644)
+    else:
+        def boom(link):
+            raise OSError(f"cannot reach {link}")
+        monkeypatch.setattr(m, "_fetch_bearer", boom)
+    ws, argv = _agy_argv(tmp_path, monkeypatch)        # still starts
+    cfg = Path(argv[argv.index("--add-dir") + 1]) / ".agents" / "plugins" / "study" / "mcp_config.json"
+    assert json.loads(cfg.read_text()) == {"mcpServers": {}}
+    out = capsys.readouterr()
+    assert out.out.count("Tutor Board ist unter agy aus") == 1 and "BOARD_LINK" in out.out
+    assert "L1NK" not in out.out + out.err
+
+
+def test_stale_agy_session_folders_go_after_a_day(tmp_path, monkeypatch):
+    import os, time
+    base = m._prompt_dir()
+    old, fresh, foreign = base / ("agy-" + "a" * 16), base / ("agy-" + "b" * 16), base / "agy-mine"
+    for d in (old, fresh, foreign):
+        d.mkdir()
+    past = time.time() - 25 * 3600
+    for d in (old, foreign):
+        os.utime(d, (past, past))
+    m._prompt_dir()
+    assert not old.exists() and fresh.exists() and foreign.exists()
 
 
 def test_gemini_launch_without_course_md_has_no_gemini_md(tmp_path, monkeypatch):

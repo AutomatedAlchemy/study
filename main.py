@@ -424,6 +424,10 @@ def _quickie_workdir(workspaces: list) -> str:
 
 
 _PROMPT_KEEP_SECONDS = 3 * 24 * 3600
+# agy session folders hold a board token: gone after a day. Only folders named like
+# `_agy_session_dir` names them are touched.
+_AGY_SESSION_KEEP_SECONDS = 24 * 3600
+_AGY_SESSION_NAME = re.compile(r"agy-[0-9a-f]{16}")
 
 
 def _prompt_dir() -> Path:
@@ -452,9 +456,11 @@ def _prompt_dir() -> Path:
                 old.unlink()
         except OSError:
             pass
+    agy_cutoff = time.time() - _AGY_SESSION_KEEP_SECONDS
     for old_dir in base.glob("agy-*"):
         try:
-            if old_dir.is_dir() and old_dir.stat().st_mtime < cutoff:
+            if (_AGY_SESSION_NAME.fullmatch(old_dir.name) and old_dir.is_dir()
+                    and not old_dir.is_symlink() and old_dir.stat().st_mtime < agy_cutoff):
                 shutil.rmtree(old_dir, ignore_errors=True)
         except OSError:
             pass
@@ -475,6 +481,49 @@ def _prompt_file(prompt: str) -> str:
     return str(path)
 
 
+def _agy_board_entry() -> "dict | None":
+    """The board's MCP entry for agy, with a bearer token in a literal `Authorization`
+    header, or None when the board cannot be switched on.
+
+    agy cannot do the board's OAuth login (its redirect address is not allowed), and
+    it does not expand variables in headers, so the token goes into the file itself.
+    The link comes from the Wochenvorbereitung env file (registry key
+    `wochenvorbereitung`: `env_file`, `link_var`); the token is fetched with it at
+    every launch. Neither value is ever printed or put into a message.
+    """
+    env_file, link_var = _wv_link_source()
+    try:
+        link = wv.read_env_value(env_file, link_var)
+        bearer = _fetch_bearer(link)
+    except Exception:       # no file, wrong mode, no key, network, bad answer: all the same here
+        return None
+    if not isinstance(bearer, str) or not bearer:
+        return None
+    return _headless_board_entry(bearer)
+
+
+_WV_ENV_FILE_DEFAULT = "~/.config/study/wochenvorbereitung.env"
+
+
+def _wv_link_source() -> "tuple[Path, str]":
+    """The env file and the variable that hold the board link (registry key
+    `wochenvorbereitung`, else the defaults)."""
+    raw = _read_json(_registry_path()).get(wv.REGISTRY_KEY)
+    raw = raw if isinstance(raw, dict) else {}
+    return (Path(os.path.expanduser(str(raw.get("env_file") or _WV_ENV_FILE_DEFAULT))),
+            str(raw.get("link_var") or "BOARD_LINK"))
+
+
+def _write_private_text(path: Path, text: str) -> None:
+    """Write `text` to `path` with mode 600, replacing what was there."""
+    tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
 def _agy_session_dir(prompt: str, workdir: str) -> str:
     """Build a private per-session directory mounted via ``agy --add-dir``.
 
@@ -483,20 +532,33 @@ def _agy_session_dir(prompt: str, workdir: str) -> str:
     the Tutor Board MCP server (``mcp_config.json``) without touching the user's
     ``~/.gemini/`` config. If ``<workdir>/CLAUDE.md`` exists, it is also exposed
     as ``GEMINI.md`` inside the session dir so ``agy`` loads the course SSoT.
+
+    The board entry carries a bearer token (`_agy_board_entry`), so the file is
+    mode 600 and written anew at every launch. Without a token the board is left out
+    and one line says how to switch it on.
     """
     import hashlib
     course_md = Path(workdir) / "CLAUDE.md"
-    mcp_payload = {"mcpServers": {BOARD_MCP_NAME: {"url": _board_mcp_url()}}}
-    key = json.dumps([prompt, str(course_md) if course_md.is_file() else "", mcp_payload],
+    entry = _agy_board_entry()
+    if entry is None:
+        mcp_payload: dict = {"mcpServers": {}}
+        env_file, link_var = _wv_link_source()
+        print(f"Das Tutor Board ist unter agy aus. {link_var} in {env_file} schaltet es ein.")
+    else:
+        mcp_payload = {"mcpServers": {BOARD_MCP_NAME: entry}}
+    # The token stays out of the key: the folder name is the same for every launch.
+    key = json.dumps([prompt, str(course_md) if course_md.is_file() else "", _board_mcp_url()],
                      ensure_ascii=False)
     digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
     session_dir = _prompt_dir() / f"agy-{digest}"
     plugin_dir = session_dir / ".agents" / "plugins" / "study"
     rules_dir = plugin_dir / "rules"
     rules_dir.mkdir(parents=True, exist_ok=True)
+    os.chmod(session_dir, 0o700)
+    os.utime(session_dir)           # a reused folder is not stale
     (plugin_dir / "plugin.json").write_text(json.dumps({"name": "study"}), encoding="utf-8")
-    (plugin_dir / "mcp_config.json").write_text(
-        json.dumps(mcp_payload, ensure_ascii=False), encoding="utf-8")
+    _write_private_text(plugin_dir / "mcp_config.json",
+                        json.dumps(mcp_payload, ensure_ascii=False))
     (rules_dir / "AGENTS.md").write_text(prompt, encoding="utf-8")
     course_link = session_dir / "GEMINI.md"
     if course_md.is_file():

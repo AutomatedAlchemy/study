@@ -20,6 +20,16 @@ Begleiter opening and `_board_engine_rule`). Unknown: whether the `/mcps` login 
 across `--standalone` starts. The opencode wait mechanics (wait_url + background shell) are
 in `_board_engine_rule`, not in `board.md`, whose test forbids "curl".
 Not tested: the interactive TUI with `--prompt` and `-m …#effort` together.
+Tutor Board under agy: agy cannot do the board's OAuth login (its redirect address is not
+allowed), but it sends an `Authorization` header written literally in its MCP config and
+then skips OAuth. It does not expand `${X}`, `$X` or `{env:X}` in headers, so the token goes
+into the file. `_agy_session_dir` calls `_agy_board_entry` at every launch: the board link
+from the Wochenvorbereitung env file (`_wv_link_source`: registry `env_file`/`link_var`,
+defaults `~/.config/study/wochenvorbereitung.env`/`BOARD_LINK`; read with
+`wv.read_env_value`), `_fetch_bearer`, then `mcp_config.json` with the header, mode 600,
+rewritten each time (the folder name hashes prompt, course file and board URL, not the
+token). Any failure leaves tutor-board out and prints one line. Neither link nor token goes
+to output or messages. `_prompt_dir` removes `agy-<16 hex>` folders older than a day.
 
 **openstudy is the default (user, 2026-10-31)**, because opencode reaches any provider,
 free and local models included. Without `--engine` and `STUDY_ENGINE`, `_initial_engine`
