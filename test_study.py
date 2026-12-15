@@ -32,6 +32,7 @@ def _load():
 
 
 m = _load()
+_REAL_MIGRATE_SHORTCUTS = m._migrate_shortcuts
 
 
 @pytest.fixture(autouse=True)
@@ -42,6 +43,9 @@ def spawns(monkeypatch, tmp_path):
     rec = {"exec": [], "popen": [], "cwd": None}
     monkeypatch.setenv("STUDY_REGISTRY", str(tmp_path / "registry.json"))
     monkeypatch.setattr(m, "ENGINE", "claude")
+    monkeypatch.setattr(m, "_CLI_ENGINE", None)
+    monkeypatch.setattr(m, "_detect_backends", lambda: {"opencode": True, "claude": True, "gemini": True})
+    monkeypatch.setattr(m, "_migrate_shortcuts", lambda: None)     # never touches the real shortcuts
     monkeypatch.setattr(m, "_WARNED", set())
     monkeypatch.setenv("STUDY_ROOT", str(tmp_path))
     monkeypatch.setenv("STUDY_CONFIG_DIR", str(tmp_path / "cfg"))
@@ -102,12 +106,12 @@ def test_board_template_carries_no_mcp_manual():
 def test_advertise_answers_before_heavy_imports(monkeypatch, capsys):
     """The installer polls --advertise with a 5s timeout; it is answered at
     import time, before argparse, and must be the installer's JSON shape."""
-    monkeypatch.setattr(sys, "argv", ["studyclaude", "--advertise"])
+    monkeypatch.setattr(sys, "argv", ["openstudy", "--advertise"])
     with pytest.raises(SystemExit) as e:
         _load()
     assert e.value.code == 0
     meta = json.loads(capsys.readouterr().out)[0]
-    assert meta["alias"] == "studyclaude" and meta["capability"] == "agent"
+    assert meta["alias"] == "openstudy" and meta["capability"] == "agent"
     assert "skill_name" not in meta   # an agent you talk to, not a skill
 
 
@@ -836,18 +840,16 @@ def test_menu_shows_the_default_for_a_model_the_engine_does_not_know(monkeypatch
 
 # --- one tool, two engines -------------------------------------------------------
 
-def test_advertise_lists_both_commands(monkeypatch, capsys):
+def test_advertise_lists_the_one_command(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["study", "--advertise"])
     with pytest.raises(SystemExit):
         _load()
-    entries = {e["alias"]: e for e in json.loads(capsys.readouterr().out)}
-    assert set(entries) == {"studyclaude", "openstudy", "studygemini"}
-    assert entries["studyclaude"]["args"] == ["--engine", "claude"]
-    assert entries["openstudy"]["args"] == ["--engine", "opencode"]
-    assert entries["studygemini"]["args"] == ["--engine", "gemini"]
-    assert entries["openstudy"]["default_autostart"] and not entries["studyclaude"]["default_autostart"]
-    assert not entries["studygemini"]["default_autostart"]
-    assert entries["studyclaude"]["desktop_file"] != entries["openstudy"]["desktop_file"]
+    entries = json.loads(capsys.readouterr().out)
+    assert [e["alias"] for e in entries] == ["openstudy"]
+    (entry,) = entries
+    assert entry["name"] == "openstudy" and entry["desktop_file"] == "openstudy.desktop"
+    assert "args" not in entry                  # the backend is the menu's, not the icon's
+    assert entry["default_autostart"] and "Icon" in entry["tags"]
 
 
 def test_opencode_launch_argv(tmp_path, monkeypatch):
@@ -975,10 +977,10 @@ def test_the_subagent_rule_follows_the_engine(monkeypatch, engine, expected, for
     assert expected in text and forbidden not in text and "model: opus" not in text
 
 
-def test_the_command_name_follows_the_engine(monkeypatch):
-    assert m._command_name() == "studyclaude"
-    monkeypatch.setattr(m, "ENGINE", "opencode")
-    assert m._command_name() == "openstudy"
+def test_the_command_name_is_openstudy_for_every_engine(monkeypatch):
+    for engine in m.ENGINES:
+        monkeypatch.setattr(m, "ENGINE", engine)
+        assert m._command_name() == "openstudy"
 
 
 def test_engine_flag_selects_the_engine(tmp_path, monkeypatch, capsys):
@@ -1126,33 +1128,31 @@ def installer(monkeypatch):
     return _Recorder
 
 
-def test_install_writes_both_commands(installer):
+def test_install_writes_the_one_command(installer):
     assert m._do_install_remove(remove=False) == 0
-    metas = [meta for _, meta in installer.calls]
-    assert [x.alias for x in metas] == ["studyclaude", "openstudy", "studygemini"]
-    assert [x.args for x in metas] == [["--engine", "claude"], ["--engine", "opencode"], ["--engine", "gemini"]]
+    (meta,) = [meta for _, meta in installer.calls]
+    assert meta.alias == "openstudy" and meta.desktop_file == "openstudy.desktop" and not meta.args
 
 
-def test_install_gives_both_commands_the_course_tree_icon(installer, tmp_path):
+def test_install_gives_the_command_the_course_tree_icon(installer, tmp_path):
     m._save_registry({"default": None, "workspaces": []})
     assert m._do_install_remove(remove=False) == 0
-    assert [x.icon for _, x in installer.calls] == [str(tmp_path / "icon.svg")] * 3
+    assert [x.icon for _, x in installer.calls] == [str(tmp_path / "icon.svg")]
 
 
-def test_remove_removes_both_commands(installer):
+def test_remove_removes_the_one_command(installer):
     assert m._do_install_remove(remove=True) == 0
-    assert [(verb, x.alias) for verb, x in installer.calls] == [
-        ("remove", "studyclaude"), ("remove", "openstudy"), ("remove", "studygemini")]
+    assert [(verb, x.alias) for verb, x in installer.calls] == [("remove", "openstudy")]
 
 
-@pytest.mark.parametrize("engine, command", [("claude", "studyclaude"), ("opencode", "openstudy"), ("gemini", "studygemini")])
-def test_a_workspace_icon_carries_its_engine(installer, tmp_path, monkeypatch, engine, command):
+@pytest.mark.parametrize("engine", ["claude", "opencode", "gemini"])
+def test_a_workspace_icon_uses_the_one_command_and_no_engine(installer, tmp_path, monkeypatch, engine):
     monkeypatch.setattr(m, "ENGINE", engine)
     ws = _courses(tmp_path, "Mathe 1")[0]
     assert m._do_install_remove(remove=False, workspace=ws) == 0
     (verb, meta), = installer.calls
-    assert meta.args == [ws, "--engine", engine]
-    assert meta.alias == f"{command}_mathe_1" and meta.desktop_file == f"{command}_mathe_1.desktop"
+    assert meta.args == [ws]
+    assert meta.alias == "openstudy_mathe_1" and meta.desktop_file == "openstudy_mathe_1.desktop"
 
 
 # --- an unreadable registry is never overwritten ------------------------------------
@@ -1332,10 +1332,10 @@ def test_gemini_model_list_and_add_model(tmp_path, monkeypatch):
 
 def test_gemini_command_name_and_default_engine(monkeypatch):
     monkeypatch.setattr(m, "ENGINE", "gemini")
-    assert m._command_name() == "studygemini"
+    assert m._command_name() == "openstudy"
     monkeypatch.delenv("STUDY_ENGINE", raising=False)
     monkeypatch.setattr(m, "_has_opencode", lambda: False)
-    monkeypatch.setattr(m.shutil, "which", lambda name: None)
+    monkeypatch.setattr(m, "_has_claude", lambda: False)
     monkeypatch.setattr(m, "_has_agy", lambda: True)
     assert m._initial_engine() == "gemini"
     monkeypatch.setenv("STUDY_ENGINE", "gemini")
@@ -1861,3 +1861,307 @@ def test_wv_run_steps_order_failures_and_dry_run(tmp_path, monkeypatch, capsys):
     calls.clear()
     assert m._wv_run_steps(cfg, now, dry_run=True, run=run) == 0 and not calls
     assert "Schritt prep (geplant, 2700 s, zählt)" in capsys.readouterr().out
+
+
+# --- one command, the backend is the menu's choice -----------------------------------
+
+def _backends(monkeypatch, **have):
+    """Which backends 'are installed': opencode, claude, gemini (default: none)."""
+    monkeypatch.setattr(m, "_has_opencode", lambda: have.get("opencode", False))
+    monkeypatch.setattr(m, "_has_claude", lambda: have.get("claude", False))
+    monkeypatch.setattr(m, "_has_agy", lambda: have.get("gemini", False))
+
+
+def test_has_claude_finds_the_known_install_folders(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(m.shutil, "which", lambda name: None)
+    assert not m._has_claude()
+    for rel in (".claude/local/claude", ".local/bin/claude"):
+        f = tmp_path / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("")
+        assert m._has_claude()
+        f.unlink()
+
+
+def test_backend_precedence_env_then_saved_then_detection(monkeypatch):
+    _backends(monkeypatch, opencode=True, claude=True, gemini=True)
+    assert m._initial_engine() == "opencode"                       # detection order
+    m._save_registry({"workspaces": [], "default": None, "engine": "gemini"})
+    assert m._initial_engine() == "gemini"                         # the saved choice
+    monkeypatch.setenv("STUDY_ENGINE", "claude")
+    assert m._initial_engine() == "claude"                         # the env wins over it
+    monkeypatch.setenv("STUDY_ENGINE", "bogus")
+    assert m._initial_engine() == "gemini"                         # junk counts as unset
+
+
+def test_a_saved_backend_this_host_lacks_falls_back_and_stays_saved(monkeypatch):
+    m._save_registry({"workspaces": [], "default": None, "engine": "gemini"})
+    _backends(monkeypatch, claude=True)                            # no agy here
+    assert m._initial_engine() == "claude"
+    assert m._saved_engine() == "gemini"                           # not overwritten
+    _backends(monkeypatch)
+    assert m._initial_engine() == "opencode"                       # nothing at all: the install target
+
+
+def test_the_engine_flag_and_the_env_never_write_the_choice(monkeypatch):
+    _backends(monkeypatch, opencode=True, claude=True)
+    m._save_registry({"workspaces": [], "default": None, "engine": "opencode"})
+    monkeypatch.setattr(sys, "argv", ["openstudy", "--engine", "claude", "--list"])
+    assert m.main() == 0 and m.ENGINE == "claude" and m._CLI_ENGINE == "claude"
+    monkeypatch.setenv("STUDY_ENGINE", "claude")
+    monkeypatch.setattr(sys, "argv", ["openstudy", "--list"])
+    assert m.main() == 0
+    assert m._saved_engine() == "opencode"
+
+
+def test_the_backend_row_marks_the_active_and_the_missing():
+    row = m._backend_row("opencode", {"opencode": True, "claude": False, "gemini": True})
+    assert row == "[opencode: installiert]  Claude Code: fehlt  agy: installiert"
+    assert m._backend_row("gemini", {})  == "opencode: fehlt  Claude Code: fehlt  [agy: fehlt]"
+
+
+def _menu(monkeypatch, tmp_path, keys, installed, engine="opencode", default=None):
+    import collections
+    monkeypatch.setattr(curses, "curs_set", lambda _: None)
+    monkeypatch.setattr(m, "_init_colors", lambda: collections.defaultdict(int))
+    monkeypatch.setattr(m, "_available_models", lambda: ["standard"])
+    monkeypatch.setattr(m, "_exam_banner_lines", lambda: [])
+    monkeypatch.setattr(m, "_detect_backends", lambda: dict(installed))
+    monkeypatch.setattr(m, "ENGINE", engine)
+    data = {"workspaces": [str(tmp_path)], "default": default or str(tmp_path)}
+    screen = MockCursesScreen(list(keys))
+    result = m._menu_loop(screen, data)
+    return result, [str(r[2]) for r in screen.rendered_lines]
+
+
+ALL = {"opencode": True, "claude": True, "gemini": True}
+
+
+def test_the_menu_shows_the_backend_row(monkeypatch, tmp_path):
+    _, shown = _menu(monkeypatch, tmp_path, [ord("q")],
+                     {"opencode": True, "claude": False, "gemini": True})
+    assert any("Backend:" in t for t in shown)
+    assert "[opencode: installiert]  Claude Code: fehlt  agy: installiert" in shown
+    assert any("b = wechseln" in t for t in shown)
+
+
+def test_b_switches_to_an_installed_backend(monkeypatch, tmp_path):
+    assert _menu(monkeypatch, tmp_path, [ord("b")], ALL)[0] == ("engine", "claude")
+    assert _menu(monkeypatch, tmp_path, [ord("b")], ALL, engine="claude")[0] == ("engine", "gemini")
+    assert _menu(monkeypatch, tmp_path, [ord("b")], ALL, engine="gemini")[0] == ("engine", "opencode")
+    # a missing one is passed over: opencode -> (claude missing) -> agy
+    inst = {"opencode": True, "claude": False, "gemini": True}
+    assert _menu(monkeypatch, tmp_path, [ord("b"), ord("b")], inst)[0] == ("engine", "gemini")
+
+
+def test_b_on_a_missing_claude_or_agy_shows_one_hint_and_goes_on(monkeypatch, tmp_path):
+    inst = {"opencode": True, "claude": False, "gemini": False}
+    result, shown = _menu(monkeypatch, tmp_path, [ord("b"), ord("q")], inst)
+    assert result == ("quit", None)
+    assert any("Claude Code fehlt" in t and "https://" in t for t in shown)
+    result, shown = _menu(monkeypatch, tmp_path, [ord("b"), ord("b"), ord("q")], inst)
+    assert any("agy fehlt" in t for t in shown)
+
+
+def test_b_on_a_missing_opencode_offers_the_install(monkeypatch, tmp_path):
+    inst = {"opencode": False, "claude": True, "gemini": True}
+    assert _menu(monkeypatch, tmp_path, [ord("b")], inst, engine="gemini")[0] == ("install_opencode", None)
+
+
+def test_no_backend_means_no_countdown_and_a_hint(monkeypatch, tmp_path):
+    def expired():      # the clock reads 0 at the start and 11 s later: the countdown has run out
+        clock = iter([0.0, 0.0])
+        monkeypatch.setattr(m.time, "monotonic", lambda: next(clock, 11.0))
+    nothing = {"opencode": False, "claude": False, "gemini": False}
+    expired()
+    result, shown = _menu(monkeypatch, tmp_path, [-1, ord("q")], nothing)
+    assert result == ("quit", None)                                  # not ("launch", ...)
+    assert any("Kein Backend" in t for t in shown) and not any("Autostart" in t for t in shown)
+    expired()
+    result, _ = _menu(monkeypatch, tmp_path, [-1, ord("q")], ALL)    # with a backend it does start
+    assert result == ("launch", str(tmp_path))
+
+
+def test_the_menu_switch_is_saved_and_the_menu_opens_again(monkeypatch, tmp_path):
+    seen = []
+    actions = iter([("engine", "claude"), ("quit", None)])
+    def fake_wrapper(fn, data):
+        seen.append(m.ENGINE)
+        return next(actions)
+    monkeypatch.setattr(curses, "wrapper", fake_wrapper)
+    monkeypatch.setattr(m, "ENGINE", "opencode")
+    monkeypatch.setattr(m, "_needs_konsole_reexec", lambda: False)
+    assert m.run_menu() == 0
+    assert seen == ["opencode", "claude"] and m._saved_engine() == "claude"
+
+
+def test_the_konsole_reexec_passes_engine_only_when_given(monkeypatch, spawns):
+    spawns["allow_popen"] = True
+    monkeypatch.setattr(m, "_needs_konsole_reexec", lambda: True)
+    m.run_menu()
+    assert "--engine" not in spawns["popen"][-1] and spawns["popen"][-1][-1] == "--menu"
+    monkeypatch.setattr(m, "_CLI_ENGINE", "gemini")
+    m.run_menu()
+    assert spawns["popen"][-1][-3:] == ["--engine", "gemini", "--menu"]
+
+
+# --- the opencode install ------------------------------------------------------------
+
+class _Resp(io.BytesIO):
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+
+
+@pytest.fixture
+def opencode_install(monkeypatch, tmp_path):
+    """A tty, a fake download and a recorded bash: nothing leaves the machine."""
+    import urllib.request
+    rec = {"urls": [], "runs": [], "script": None}
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(m.os, "name", "posix")
+    monkeypatch.setattr(m.shutil, "which", lambda name: "/usr/bin/bash" if name == "bash" else None)
+    monkeypatch.setattr(m.sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(m.sys.stdout, "isatty", lambda: True, raising=False)
+    def fake_open(url, timeout=None):
+        rec["urls"].append(url)
+        return _Resp(b"#!/bin/bash\necho hi\n")
+    monkeypatch.setattr(urllib.request, "urlopen", fake_open)
+    def fake_run(cmd, **kw):
+        rec["runs"].append(cmd)
+        rec["script"] = (cmd[1], Path(cmd[1]).read_bytes())
+        binary = tmp_path / ".opencode" / "bin" / "opencode"          # what the script would leave
+        binary.parent.mkdir(parents=True, exist_ok=True)
+        binary.write_text("")
+        return types.SimpleNamespace(returncode=0)
+    monkeypatch.setattr(m.subprocess, "run", fake_run)
+    monkeypatch.setattr(m, "_has_opencode", lambda: (tmp_path / ".opencode" / "bin" / "opencode").exists())
+    monkeypatch.setenv("PATH", "/usr/bin")
+    return rec
+
+
+def test_the_opencode_install_needs_the_yes(opencode_install):
+    assert m._install_opencode(ask=lambda q: "") is False
+    assert m._install_opencode(ask=lambda q: "n") is False
+    assert opencode_install["urls"] == [] and opencode_install["runs"] == []
+
+
+def test_the_opencode_install_runs_the_downloaded_script_with_bash(opencode_install, tmp_path):
+    asked = []
+    assert m._install_opencode(ask=lambda q: asked.append(q) or "y") is True
+    assert opencode_install["urls"] == ["https://opencode.ai/v2/install"]
+    (cmd,) = opencode_install["runs"]
+    assert cmd[0] == "bash" and "shell" not in " ".join(cmd)
+    assert opencode_install["script"][1] == b"#!/bin/bash\necho hi\n"
+    assert not Path(cmd[1]).exists()                                  # the temp file is gone
+    assert "~/.opencode/bin" in asked[0] and "PATH" in asked[0] and "[y/N]" in asked[0]
+    # the launch finds it without a new shell
+    assert str(tmp_path / ".opencode" / "bin") in m.os.environ["PATH"].split(m.os.pathsep)
+
+
+def test_the_opencode_install_never_runs_without_a_terminal(opencode_install, monkeypatch, capsys):
+    monkeypatch.setattr(m.sys.stdin, "isatty", lambda: False, raising=False)
+    assert m._install_opencode(ask=lambda q: "y") is False
+    assert opencode_install["urls"] == [] and opencode_install["runs"] == []
+
+
+def test_the_opencode_install_prints_a_hint_off_posix(opencode_install, monkeypatch, capsys):
+    monkeypatch.setattr(m.os, "name", "nt")
+    assert m._install_opencode(ask=lambda q: "y") is False
+    assert "opencode.ai" in capsys.readouterr().out and opencode_install["runs"] == []
+
+
+def test_after_the_install_the_menu_switches_to_opencode(monkeypatch, tmp_path):
+    actions = iter([("install_opencode", None), ("quit", None)])
+    monkeypatch.setattr(curses, "wrapper", lambda fn, data: next(actions))
+    monkeypatch.setattr(m, "_needs_konsole_reexec", lambda: False)
+    monkeypatch.setattr(m, "_install_opencode", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda *a: "")
+    monkeypatch.setattr(m, "ENGINE", "claude")
+    assert m.run_menu() == 0
+    assert m.ENGINE == "opencode" and m._saved_engine() == "opencode"
+
+
+# --- one-time cleanup of the old shortcuts -------------------------------------------
+
+def _install_entry(home, entry, script, **over):
+    from cli_tools_kit import ToolInstaller, ToolMetadata
+    meta = m._tool_metadata(ToolMetadata, entry, **over)
+    ToolInstaller(script_path=str(script), metadata=meta).install()
+
+
+@pytest.fixture
+def old_shortcuts(tmp_path, monkeypatch):
+    """A host as the three-command layout left it, in a temporary HOME."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("TOOLS_INSTALLER_IDENTITY", raising=False)
+    # the kit calls update-desktop-database after each write; the autouse fixture fakes Popen
+    monkeypatch.setattr(m.subprocess, "run", lambda *a, **k: types.SimpleNamespace(returncode=0))
+    me = Path(m.__file__).resolve()
+    for key, entry in m._RETIRED_ENTRIES.items():
+        _install_entry(home, entry, me)
+    _install_entry(home, m.ENTRIES["openstudy"], me, args=m._OLD_OPENSTUDY_ARGS)
+    auto = home / ".config" / "autostart"
+    auto.mkdir(parents=True)
+    (auto / "studyclaude.desktop").symlink_to(home / ".local/share/applications/studyclaude.desktop")
+    aliases = home / ".tools_aliases"
+    aliases.write_text(aliases.read_text() + "alias other='echo other'\n")
+    return home, me
+
+
+def _state(home):
+    apps = home / ".local" / "share" / "applications"
+    return (sorted(p.name for p in apps.glob("*.desktop")),
+            (home / ".tools_aliases").read_text())
+
+
+def test_migration_removes_the_old_commands_and_refreshes_openstudy(old_shortcuts, capsys):
+    home, me = old_shortcuts
+    capsys.readouterr()
+    _REAL_MIGRATE_SHORTCUTS()
+    out = capsys.readouterr().out
+    assert len(out.strip().splitlines()) == 1 and "openstudy" in out
+    desktops, aliases = _state(home)
+    assert desktops == ["openstudy.desktop"]
+    assert "alias studyclaude" not in aliases and "alias studygemini" not in aliases
+    assert "alias other='echo other'" in aliases                       # nothing else is touched
+    assert "alias openstudy=" in aliases and "--engine" not in aliases
+    exec_line = next(l for l in (home / ".local/share/applications/openstudy.desktop").read_text().splitlines()
+                     if l.startswith("Exec="))
+    assert str(me) in exec_line and "--engine" not in exec_line
+    assert not (home / ".config/autostart/studyclaude.desktop").is_symlink()
+
+
+def test_migration_is_idempotent_and_quiet(old_shortcuts, capsys):
+    home, _ = old_shortcuts
+    _REAL_MIGRATE_SHORTCUTS()
+    before = _state(home)
+    capsys.readouterr()
+    _REAL_MIGRATE_SHORTCUTS()
+    assert capsys.readouterr().out == "" and _state(home) == before
+
+
+def test_migration_leaves_shortcuts_of_another_checkout_alone(old_shortcuts, tmp_path, capsys):
+    home, _ = old_shortcuts
+    elsewhere = tmp_path / "other" / "main.py"
+    elsewhere.parent.mkdir()
+    elsewhere.write_text("")
+    from cli_tools_kit import ToolInstaller, ToolMetadata
+    # studygemini now belongs to a different main.py
+    ToolInstaller(script_path=str(elsewhere), metadata=m._tool_metadata(
+        ToolMetadata, m._RETIRED_ENTRIES["studygemini"])).install()
+    _REAL_MIGRATE_SHORTCUTS()
+    desktops, aliases = _state(home)
+    assert "studygemini.desktop" in desktops and "alias studygemini=" in aliases
+    assert "studyclaude.desktop" not in desktops
+
+
+def test_migration_is_silent_without_shortcuts_or_without_the_kit(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    _REAL_MIGRATE_SHORTCUTS()
+    assert capsys.readouterr().out == "" and not (tmp_path / ".tools_aliases").exists()
+    monkeypatch.setattr(m, "_kit", lambda: None)
+    _REAL_MIGRATE_SHORTCUTS()
+    assert capsys.readouterr().out == ""

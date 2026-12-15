@@ -3,7 +3,7 @@
 > Generalisiertes Lern-Loop-Muster (Prototyp: Math DS 2). Diese Datei wurde von
 > der Kurs-Anlage in den Materialordner gestempelt. Die anlegende Claude-Instanz
 > füllt die «Platzhalter» aus dem vorhandenen Material aus.
-> Gestartet wird der Loop über `studyclaude «dieser Ordner»` oder `openstudy «dieser Ordner»` (eigenes Desktop-Icon möglich).
+> Gestartet wird der Loop über `openstudy «dieser Ordner»` (eigenes Desktop-Icon möglich).
 
 ## Eckdaten (beim Anlegen ausfüllen)
 
@@ -88,7 +88,7 @@ höchstens 6 Sätze, je Material ein Halbsatz.
 
 Ort: im Arbeitsmedium (Mechanik im Systemprompt), nicht als Datei — der Lerner
 sieht nur das Medium. Buchung: genau eine Zeile `Übersicht: bestätigt YYYY-MM-DD`
-in `todo.md` (bis dahin `Übersicht: fehlt`); das Startmenü (`studyclaude` / `openstudy`) liest genau
+in `todo.md` (bis dahin `Übersicht: fehlt`); das Startmenü (`openstudy`) liest genau
 diese Zeile. Bei Neubestätigung das Datum ersetzen.
 
 ## Die drei Kern-Dateien
@@ -98,7 +98,7 @@ diese Zeile. Bei Neubestätigung das Datum ersetzen.
   Enthält die Zeile `Fortschritt: x/y Häppchen` am Zeilenanfang (`**…**` erlaubt) —
   x = reviewte Häppchen, y = aktuelle Schätzung, wie viele Häppchen es insgesamt bis zur
   Klausurbereitschaft braucht. y ist eine lebende Schätzung (nach jedem Review neu bewerten,
-  gern anhand der Themenkarte). Das Startmenü (`studyclaude` / `openstudy`) liest die **letzte** solche Zeile:
+  gern anhand der Themenkarte). Das Startmenü (`openstudy`) liest die **letzte** solche Zeile:
   du kannst die eine Zeile oben pflegen oder pro Sitzung eine neue anhängen. Im Fließtext
   erwähnte Zahlen gehören eingerückt, nie an den Zeilenanfang.
   Zweite Pflichtzeile: `Übersicht: bestätigt YYYY-MM-DD` (siehe §Kursübersicht).

@@ -21,41 +21,70 @@ which works with almost any model provider, so you choose what the tutor costs:
 Out of the box `openstudy` uses the model already set in your opencode config, so
 a working opencode is a working tutor. Switch models in the menu at any time.
 
-**`studyclaude`** is the same tool running in [Claude Code](https://claude.com/claude-code)
-instead. Use it if you have a Claude subscription and want your claude.ai
-connectors (Google Calendar) without extra setup; it runs Claude models only.
+**One command, three backends.** `openstudy` runs the session in opencode, in
+[Claude Code](https://claude.com/claude-code) (if you have a Claude subscription and
+want your claude.ai connectors, such as Google Calendar, without extra setup; Claude
+models only) or in [agy](https://antigravity.google), the Antigravity CLI. The menu
+has a **Backend** row that shows all three, each `installiert` or `fehlt`, with the
+active one in brackets:
 
-Both commands are one program (`main.py --engine opencode|claude`) with the same
-Lern-Loop, menu and courses. The courses, the default course, the exam file and the
-Quickie streak are shared; model, effort and working medium are kept per engine.
-openstudy used to be its own repo (archived since the merge on 2026-10-31);
-studyclaude was formerly **lernclaude** (renamed 2026-10-18).
+```
+✎ Backend: [opencode: installiert]  Claude Code: fehlt  agy: installiert   (b = wechseln)
+```
+
+`b` switches to the next backend. An installed one is saved in the registry (top-level
+`engine`) and the menu opens again under it. A missing opencode is offered for install
+(see [Install](#install)). For a missing Claude Code or agy the menu shows one line
+on where to get it; nothing is installed for you.
+
+Which backend a start uses, first match wins: `--engine opencode|claude|gemini` (for
+scripts and the systemd units; never saved), `STUDY_ENGINE` (never saved), the choice
+saved by the menu if that backend is installed on this host, else the first installed of
+opencode, Claude Code, agy. The registry syncs between hosts: a host without the saved
+backend falls back and leaves the saved value alone. Detection only looks for files
+(`PATH`, `~/.opencode/bin/opencode`, `~/.local/bin/agy`, `~/.claude/local/claude`,
+`~/.local/bin/claude`) and runs when the menu opens and after an install. With no
+backend installed there is no autostart countdown; the menu stays open for `b`.
+
+One program (`main.py`) with the same Lern-Loop, menu and courses for all backends. The
+courses, the default course, the exam file and the Quickie streak are shared; model,
+effort and working medium are kept per backend. openstudy used to be its own repo
+(archived since the merge on 2026-10-31); studyclaude was formerly **lernclaude**
+(renamed 2026-10-18). The commands `studyclaude` and `studygemini` are gone; the first
+menu start after the update removes their desktop files and aliases and rewrites
+`openstudy`'s, using the installer's own API.
 
 > **The tool speaks German** — prompts, workspace template, menu. The loop itself
 > is language-agnostic: [docs/workspace.md](docs/workspace.md#using-it-in-another-language).
 
 ## Requirements
 
-- [opencode](https://opencode.ai) on your `PATH` (or in `~/.opencode/bin`) for `openstudy`;
-  optionally [Claude Code](https://claude.com/claude-code) for `studyclaude` and
-  [agy](https://antigravity.google) (Antigravity CLI, signed in) for `studygemini`
+- at least one backend: [opencode](https://opencode.ai) (on your `PATH` or in
+  `~/.opencode/bin`; the menu installs it for you), [Claude Code](https://claude.com/claude-code)
+  or [agy](https://antigravity.google) (Antigravity CLI, signed in)
 - Python 3.9+, **standard library only** (`requirements.txt` is empty)
 - `konsole` (KDE) for the windowed launch; without it, it runs in your terminal
 
 ## Install
 
 ```bash
-curl -fsSL https://opencode.ai/install | bash   # opencode, if you don't have it
 git clone https://github.com/AutomatedAlchemy/studyclaude.git
 cd studyclaude
 python3 main.py           # menu (openstudy); first entry is "neuen Kurs anlegen"
-python3 main.py --install # desktop icons + the `openstudy` and `studyclaude` aliases
-python3 main.py --engine claude   # the same with Claude Code
+python3 main.py --install # desktop icon (autostart can be ticked in the installer) + the `openstudy` alias
+python3 main.py --engine claude   # one start with Claude Code, not saved
 ```
 
-Without `--engine`, the launcher runs opencode. It uses Claude Code only when
-opencode is not installed and Claude Code is; `STUDY_ENGINE` sets the default
-explicitly.
+**opencode.** If you have no backend yet, open the menu and press `b`, or pick the
+missing opencode there. It asks `[y/N]` first, then downloads
+`https://opencode.ai/v2/install` into a temporary file with Python's standard
+library (no shell pipe), runs it with bash, shows its output and deletes the file. The
+script installs to `~/.opencode/bin` and adds that folder to `PATH` in your shell rc
+(for example `~/.bashrc`); the launcher puts the folder on its own `PATH` too, so the
+session starts without a new shell. It never runs from the autostart countdown,
+without a terminal or without your yes. On a system that is not POSIX it prints a
+link to the manual steps instead. To install by hand:
+`curl -fsSL https://opencode.ai/v2/install | bash`.
 
 *neuen Kurs anlegen* starts an agent session that searches your filesystem with
 you, agrees on a course folder, scaffolds and registers it, then reads your
@@ -65,11 +94,11 @@ says what is missing, and the tool still runs by path.
 
 ## Models
 
-| Engine | Choices | Default |
+| Backend | Choices | Default |
 |---|---|---|
-| `openstudy` | Gemini 4 Hydrogen (`gemini`), Neon (`neon`), Carbon (`carbon`), Haiku, Sonnet, Opus, `opencode-Standard` (whatever your opencode config uses), models you added, every free model, and with `O` every model `opencode models` lists | Gemini 4 Hydrogen on a new registry, `opencode-Standard` on an existing one without a pick; then the last pick |
-| `studyclaude` | Opus / Sonnet / Haiku / Fable | Opus |
-| `studygemini` | Gemini 4 Hydrogen (`gemini`), Neon (`neon`), Carbon (`carbon`), `agy-Standard` (whatever your agy settings use), ids added with `--add-model` (see `agy models`) | Gemini 4 Hydrogen |
+| opencode | Gemini 4 Hydrogen (`gemini`), Neon (`neon`), Carbon (`carbon`), Haiku, Sonnet, Opus, `opencode-Standard` (whatever your opencode config uses), models you added, every free model, and with `O` every model `opencode models` lists | Gemini 4 Hydrogen on a new registry, `opencode-Standard` on an existing one without a pick; then the last pick |
+| Claude Code | Opus / Sonnet / Haiku / Fable | Opus |
+| agy | Gemini 4 Hydrogen (`gemini`), Neon (`neon`), Carbon (`carbon`), `agy-Standard` (whatever your agy settings use), ids added with `--add-model` (see `agy models`) | Gemini 4 Hydrogen |
 
 `o` cycles through the short list, `O` opens the full one, and `--set-model` takes
 the same names or any `provider/model` id, e.g.
@@ -77,7 +106,7 @@ the same names or any `provider/model` id, e.g.
 to the six named models (the Gemini ones cap `max` at `xhigh`); with any other model
 opencode uses the model's own setting.
 
-`studygemini` runs the session in `agy` (Google Antigravity CLI). Per session it
+The agy backend runs the session in `agy` (Google Antigravity CLI). Per session it
 mounts a temporary folder with `--add-dir`: a plugin there carries the tutor prompt
 as a rule and the Tutor Board MCP server, and the course's `CLAUDE.md` is linked in
 as `GEMINI.md`. Your own agy config stays untouched. `--settings` resets the agent
@@ -93,7 +122,7 @@ address is not allowed by the board. At every launch the session reads the board
 expand variables in headers, so the value has to sit in the file. Without a link, or
 when the trade fails, the board is left out, the session starts anyway and one line says
 so. Session folders older than a day are removed at the next start. It is not pre-ticked
-in the installer; `--install` still adds the `studygemini` alias.
+in the installer.
 
 The six named models are always in the list, even when opencode does not list them
 (a provider you have not set up, e.g. `google`). Picking one then fails at launch, so
@@ -112,17 +141,17 @@ openstudy --remove-model openai/gpt-5              # takes it out again
 
 `--add-model` warns when opencode does not list the id. To change which models the
 six names point to, edit `_OPENCODE_MODEL_IDS` in `main.py`.
-Claude Opus at `medium` effort is the deliberate choice for `studyclaude`: the loop
+Claude Opus at `medium` effort is the deliberate choice for Claude Code: the loop
 is interactive tutoring, where latency is felt more than reasoning depth helps.
 
 Differences of the opencode engine: opencode has no `--append-system-prompt`, so the
 launcher writes the prompt to `$XDG_RUNTIME_DIR/study/prompt-<hash>.md` and passes it,
 with the course's `CLAUDE.md`, as `instructions`; subagents run on the session's model.
-The **Tutor Board** is registered for you in every session of both tools
+The **Tutor Board** is registered for you in every session of opencode and Claude Code (agy: see above)
 (`https://board.probable.work/mcp`, override with `STUDY_BOARD_MCP_URL`); nothing is
 written to your opencode or Claude Code config. The engine signs in by itself with a
 redirect to your computer, so the board's sign-in page needs one click on **Allow** when
-your browser is signed in to the board, and takes a board link otherwise. `studyclaude`
+your browser is signed in to the board, and takes a board link otherwise. Claude Code
 hides a claude.ai connector for the board in its sessions, so the tools do not show twice. Google Calendar is not connected (Claude Code gets it
 as a claude.ai connector; opencode needs its own MCP entry).
 
@@ -137,12 +166,12 @@ launcher's config; log in through `/mcps`.
 
 ## Usage
 
-The examples say `openstudy`; every one works the same with `studyclaude`.
+The examples say `openstudy`; add `--engine claude` (or `opencode`, `gemini`) to run one for a backend other than the saved one.
 
 A bare `openstudy` opens a curses picker of your registered courses, exam banner
 above, progress note per row. The top row is the Begleiter, the default persona.
 `↑`/`↓` move · `Enter` starts · `Space` marks courses for the
-Gärtner · `g` Gärtner · `m` medium · `o`/`O` model · `e` effort · `d`
+Gärtner · `g` Gärtner · `b` backend · `m` medium · `o`/`O` model · `e` effort · `d`
 default · `x` removes the course from the menu, and on request moves its folder
 into `_archiv/` beside it · `q` quits. Untouched for ten seconds it autostarts your default.
 
@@ -152,7 +181,7 @@ into `_archiv/` beside it · `q` quits. Untouched for ten seconds it autostarts 
 | `openstudy --begleiter` | Begleiter (the default): one session over all courses checks the timetable for the current time and helps with what is due — a lecture running now, starting soon or just ended, a deadline, or a Häppchen in free time |
 | `openstudy --quickie` | One short, winnable Häppchen (about 5 min); counts a daily streak |
 | `openstudy --gaertner [PFAD…]` | Gärtner: a maintenance session, no studying. You tell it in chat which courses to clean up, merge or revise; the paths are its focus |
-| `studyclaude --wochenvorbereitung woche\|morgen\|beginn\|abend` | Unattended (Claude Code only; refused under opencode): builds and updates the appointment tabs of the week from the timetable and the synced material and appends the Nachbereitung in the evening, no chat; for timers, with `--dry-run` to inspect ([docs/modes.md § Wochenvorbereitung](docs/modes.md#wochenvorbereitung)) |
+| `openstudy --engine claude --wochenvorbereitung woche\|morgen\|beginn\|abend` | Unattended (Claude Code only; refused under opencode): builds and updates the appointment tabs of the week from the timetable and the synced material and appends the Nachbereitung in the evening, no chat; for timers, with `--dry-run` to inspect ([docs/modes.md § Wochenvorbereitung](docs/modes.md#wochenvorbereitung)) |
 
 Mechanics of the three modes, the streak and the dossiers: [docs/modes.md](docs/modes.md).
 The Begleiter reads who you are and where your timetable lives from a tab
@@ -233,7 +262,7 @@ Every variable is read as `STUDY_<NAME>`; the old `STUDYCLAUDE_<NAME>` and
 
 | Variable | Effect |
 |---|---|
-| `STUDY_ENGINE` | Default engine when `--engine` is not given (`opencode` \| `claude`; unset: opencode, or claude when only Claude Code is installed) |
+| `STUDY_ENGINE` | Backend when `--engine` is not given (`opencode` \| `claude` \| `gemini`); beats the choice saved by the menu, is never saved itself |
 | `STUDY_REGISTRY` | Path to the registry (default: `./data/registry.json`) |
 | `STUDY_DEFAULT_WORKSPACE` | Override the registered default for one launch |
 | `STUDY_ROOT` | The study root on this host: the course list lives in `<root>/.study/` and onboarding starts searching there (else `host.json`, else `$HOME` for onboarding only) |
@@ -264,15 +293,15 @@ lives in the config dir, not beside the list). For Syncthing, add to the folder'
 its `root_hint`; without one (a fresh host) the menu header says to run `study --set-root`.
 
 The first start migrates the older layouts once: a registry with top-level
-`model`/`effort`/`medium` (studyclaude), the old openstudy registry,
+`model`/`effort`/`medium` (the old studyclaude), the old openstudy registry,
 `~/.config/study-courses.json`, and the course list in the registry. The root is guessed from
 your courses (their common folder) and printed. The registry is copied to
 `registry.json.pre-courses` first. After that, a course you remove stays removed.
 
 Model and effort picks ([Models](#models)) are used as chosen and persist in the
-registry, per engine. Under `studyclaude`, subagents a session starts (explainer
+registry, per backend. Under Claude Code, subagents a session starts (explainer
 clips, the Blatt-Finder mapping) run on Sonnet, or Haiku for simple work, never on
-Opus; under `openstudy` they run on the session's model.
+Opus; under opencode and agy they run on the session's model.
 
 A workspace itself is a normal folder with your material plus a `CLAUDE.md`.
 Onboarding stamps a minimal skeleton (`CLAUDE.md`, `todo.md`, `fehlermuster.md`,

@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """study — spawn a Claude Code, opencode, or agy (Antigravity CLI) session that runs a personalized exam-prep Lern-Loop.
 
-One codebase, three engines: `--engine opencode` (command `openstudy`, the default),
-`--engine claude` (command `studyclaude`), and `--engine gemini` (command `studygemini`,
-using `agy`). The engine only changes how the session is launched and which
-model/effort/medium settings apply; the Lern-Loop, menu and courses are the same.
+One command, `openstudy`, three backends: opencode, Claude Code (`claude`) and the
+Antigravity CLI (`agy`). The menu picks the backend and saves it; `--engine
+opencode|claude|gemini` and `STUDY_ENGINE` override it for one start. The backend only
+changes how the session is launched and which model/effort/medium settings apply; the
+Lern-Loop, menu and courses are the same.
 
 A classclaude/surfclaude/bootclaude sibling. Launches a `claude` session straight
 inside an exam-prep **workspace folder** and kicks off that folder's "Lern-Loop".
 
 One engine, many subjects: the launcher takes a workspace path (positional, or
-via a per-workspace desktop icon) and launches there. A bare `studyclaude` opens a
+via a per-workspace desktop icon) and launches there. A bare `openstudy` opens a
 menu of the workspaces you have registered; there is no built-in default folder.
 
 Deliberately thin: the whole procedure (which sheets to open, the Häppchen loop,
@@ -25,14 +26,14 @@ Improvements to the loop propagate to every subject; each subject still gets a
 one-click resume icon that doubles as a passive deadline nudge.
 
 Launch modes:
-    studyclaude                     -> course menu (10s autostart of the registered default)
-    studyclaude <workspace>         -> konsole running `claude` in that workspace folder
-    studyclaude --begleiter         -> Begleiter: checks the timetable for now and helps with what is due
-    studyclaude --quickie           -> Quickie: one short, winnable Häppchen (5 min), streak-counted
-    studyclaude --print-prompt [ws] -> print the assembled system prompt (no launch)
-    studyclaude --dry-run [ws]      -> print the launch argv (no launch)
-    studyclaude --install [ws]      -> desktop icon + alias (per-workspace when ws given, via --name/--alias)
-    studyclaude --remove  [ws]      -> remove that icon + alias
+    openstudy                     -> course menu (10s autostart of the registered default)
+    openstudy <workspace>         -> konsole running the chosen backend in that workspace folder
+    openstudy --begleiter         -> Begleiter: checks the timetable for now and helps with what is due
+    openstudy --quickie           -> Quickie: one short, winnable Häppchen (5 min), streak-counted
+    openstudy --print-prompt [ws] -> print the assembled system prompt (no launch)
+    openstudy --dry-run [ws]      -> print the launch argv (no launch)
+    openstudy --install [ws]      -> desktop icon + alias (per-workspace when ws given, via --name/--alias)
+    openstudy --remove  [ws]      -> remove that icon + alias
 """
 import json
 import os
@@ -57,38 +58,32 @@ _ENTRY_COMMON = {
     "autostart_conditions": ["time_window"],
     # Deliberately NO skill_name: this is an agent you talk to, not a skill.
 }
-# One entry per engine, like bootclaude's variants: three commands, one script.
+# One command, `openstudy`. The backend (opencode, Claude Code, agy) is chosen in the
+# menu and saved in the registry; `--engine` is a flag for scripts and the systemd units.
 ENTRIES = {
-    "claude": dict(_ENTRY_COMMON, **{
-        "name": "studyclaude",
-        "desktop_file": "studyclaude.desktop",
-        "icon": os.path.join(_ICON_DIR, "openstudy.svg"),
-        "desc": "Spawn a Claude session that runs a personalized exam-prep Lern-Loop in a workspace",
-        "args": ["--engine", "claude"],
-        "alias": "studyclaude",
-        # Off by default so it does not race openstudy's menu at login.
-        "default_autostart": False,
-    }),
-    "opencode": dict(_ENTRY_COMMON, **{
+    "openstudy": dict(_ENTRY_COMMON, **{
         "name": "openstudy",
         "desktop_file": "openstudy.desktop",
         "icon": os.path.join(_ICON_DIR, "openstudy.svg"),
-        "desc": "Spawn an opencode session that runs a personalized exam-prep Lern-Loop in a workspace",
-        "args": ["--engine", "opencode"],
+        "desc": "Spawn an agent session (opencode, Claude Code or agy) that runs a personalized exam-prep Lern-Loop in a workspace",
         "alias": "openstudy",
         "default_autostart": True,
     }),
-    "gemini": dict(_ENTRY_COMMON, **{
-        "name": "studygemini",
-        "desktop_file": "studygemini.desktop",
-        "icon": os.path.join(_ICON_DIR, "openstudy.svg"),
-        "desc": "Spawn an agy (Antigravity CLI) session that runs a personalized exam-prep Lern-Loop in a workspace",
-        "args": ["--engine", "gemini"],
-        "alias": "studygemini",
-        # Off by default so it does not race openstudy's menu at login.
-        "default_autostart": False,
-    }),
 }
+# The two commands this one replaced (until 2026-12). `_migrate_shortcuts` removes their
+# shortcuts and aliases from a host that still has them.
+_RETIRED_ENTRIES = {
+    "studyclaude": dict(_ENTRY_COMMON, name="studyclaude", desktop_file="studyclaude.desktop",
+                        icon=os.path.join(_ICON_DIR, "openstudy.svg"),
+                        desc="Spawn a Claude session that runs a personalized exam-prep Lern-Loop in a workspace",
+                        alias="studyclaude", args=["--engine", "claude"]),
+    "studygemini": dict(_ENTRY_COMMON, name="studygemini", desktop_file="studygemini.desktop",
+                        icon=os.path.join(_ICON_DIR, "openstudy.svg"),
+                        desc="Spawn an agy (Antigravity CLI) session that runs a personalized exam-prep Lern-Loop in a workspace",
+                        alias="studygemini", args=["--engine", "gemini"]),
+}
+# The state before that: openstudy carried `--engine opencode`.
+_OLD_OPENSTUDY_ARGS = ["--engine", "opencode"]
 
 if "--advertise" in sys.argv:
     print(json.dumps(list(ENTRIES.values())))
@@ -111,7 +106,9 @@ TEMPLATE_DIR = SCRIPT_DIR / "templates"
 # engine: which agent a session runs in (`--engine`, set once at start-up)
 # ----------------------------------------------------------------------------
 ENGINES = ("claude", "opencode", "gemini")
-_COMMANDS = {"claude": "studyclaude", "opencode": "openstudy", "gemini": "studygemini"}
+# Names the user sees. The menu cycles through the backends in detection order.
+_BACKEND_LABELS = {"claude": "Claude Code", "opencode": "opencode", "gemini": "agy"}
+_BACKEND_ORDER = ("opencode", "claude", "gemini")
 # Old prefixes keep working as fallbacks for one release (README, "Environment").
 _ENV_PREFIXES = ("STUDY_", "STUDYCLAUDE_", "OPENSTUDY_")
 
@@ -135,22 +132,46 @@ def _has_agy() -> bool:
         os.path.expanduser("~/.local/bin/agy"))
 
 
+def _has_claude() -> bool:
+    return bool(shutil.which("claude")) or any(
+        os.path.isfile(os.path.expanduser(p)) for p in ("~/.claude/local/claude", "~/.local/bin/claude"))
+
+
+def _detect_backends() -> dict:
+    """Which backends this host has: file checks only, nothing is started. The menu runs
+    it when it opens and again after an install."""
+    return {"opencode": _has_opencode(), "claude": _has_claude(), "gemini": _has_agy()}
+
+
+def _saved_engine() -> "str | None":
+    """The backend saved in the registry (top-level ``engine``, set only by the menu)."""
+    value = _read_json(_registry_path()).get("engine")
+    return value if value in ENGINES else None
+
+
 def _initial_engine() -> str:
-    """``STUDY_ENGINE`` when valid, else opencode — or claude/gemini on a host that
-    lacks opencode."""
+    """The backend of this start, without `--engine` (that one is applied by `_main`):
+    ``STUDY_ENGINE``, else the one saved in the registry when this host has it, else
+    the first installed in the order opencode, Claude Code, agy, else opencode.
+
+    The registry syncs between hosts: a saved backend this host lacks falls back to
+    detection and is not overwritten."""
     value = (_env("ENGINE") or "").strip().lower()
     if value in ENGINES:
         return value
+    saved = _saved_engine()
+    if saved and {"opencode": _has_opencode, "claude": _has_claude, "gemini": _has_agy}[saved]():
+        return saved
     if _has_opencode():
         return "opencode"
-    if shutil.which("claude"):
+    if _has_claude():
         return "claude"
     if _has_agy():
         return "gemini"
     return "opencode"
 
 
-ENGINE = _initial_engine()
+ENGINE = "opencode"      # set below, once the registry helpers exist
 
 
 def _set_engine(name: str) -> None:
@@ -158,9 +179,14 @@ def _set_engine(name: str) -> None:
     ENGINE = name
 
 
+# The engine the user gave with `--engine`, if any. The menu passes it on when it
+# re-opens itself in a konsole; a saved or detected choice is not passed on.
+_CLI_ENGINE: "str | None" = None
+
+
 def _command_name() -> str:
-    """The command the user typed for this engine: `studyclaude`, `openstudy` or `studygemini`."""
-    return _COMMANDS[ENGINE]
+    """The command the user types: `openstudy`, whatever the backend."""
+    return "openstudy"
 
 # `tier` is a sibling module. Running main.py directly puts SCRIPT_DIR on the
 # path automatically, but importing it by file location (as the tests do) does
@@ -1423,6 +1449,9 @@ def _read_json(p: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+_set_engine(_initial_engine())
+
+
 def _set_aside_unreadable(p: Path) -> bool:
     """True when ``p`` exists but cannot be read as a registry (half-synced, corrupt).
 
@@ -1478,7 +1507,7 @@ def _read_source(path: "Path | str") -> "tuple[dict, bool]":
 def _migrate_legacy(data: dict, sources: "dict | None" = None) -> dict:
     """Fold the old layouts into this registry, once (``"migrated": true``).
 
-    studyclaude kept ``model``/``effort``/``medium`` at the top level (they become
+    openstudy kept ``model``/``effort``/``medium`` at the top level (they become
     the claude settings). openstudy had its own registry (its settings become the
     opencode ones) and, for a while, the course list lived in
     ``~/.config/study-courses.json``. Courses are united in that order. The marker
@@ -3301,6 +3330,22 @@ def _menu_rows(workspaces: list, saved: list = ()) -> list:
     return modes + workspaces + [_ADD_SENTINEL]
 
 
+_BACKEND_HINTS = {
+    "claude": "Claude Code fehlt. Installation: https://claude.com/claude-code",
+    "gemini": "agy fehlt. Installation: https://antigravity.google",
+}
+
+
+def _backend_row(active: str, installed: dict) -> str:
+    """The menu's backend row: the three backends, each installed or missing, the
+    active one in brackets. `[opencode: installiert]  Claude Code: fehlt  agy: installiert`"""
+    parts = []
+    for name in _BACKEND_ORDER:
+        text = f"{_BACKEND_LABELS[name]}: {'installiert' if installed.get(name) else 'fehlt'}"
+        parts.append(f"[{text}]" if name == active else text)
+    return "  ".join(parts)
+
+
 def _menu_loop(stdscr, data: dict):
     import curses
     curses.curs_set(0)
@@ -3318,8 +3363,13 @@ def _menu_loop(stdscr, data: dict):
     multi = False        # the multiselect for the Gärtner's focus: Space opens it
     checked: list = []
     idx = rows.index(auto) if auto in rows else 0
-    autostart = bool(auto) and bool(workspaces)
+    installed = _detect_backends()      # file checks, once per menu; again after an install
+    # No backend, no countdown: the menu stays open so opencode can be installed (`b`).
+    autostart = bool(auto) and bool(workspaces) and any(installed.values())
     interacted = False
+    backend_cursor = ENGINE            # where `b` stands: it moves on from here
+    hint = "" if any(installed.values()) else (
+        "Kein Backend gefunden. b wählt opencode und bietet die Installation an.")
     start = time.monotonic()
     exams = _exam_banner_lines() + _conflict_banner_lines() + _course_error_lines(data)   # read once: the menu lives for seconds, not hours
     progress = {ws: _progress_suffix(ws) + _overview_suffix(ws) for ws in workspaces}  # same lifetime
@@ -3349,7 +3399,8 @@ def _menu_loop(stdscr, data: dict):
             for j, (text, severity) in enumerate(exams):
                 _safe_addstr(stdscr, top + 1 + j, 0, text, C[severity])
             top += len(exams) + 2   # banner + its heading + one blank line
-        for label, value, hint in (
+        for label, value, key_hint in (
+            ("Backend", _backend_row(ENGINE, installed), "b = wechseln"),
             ("Userspace", _MEDIUM_LABELS[medium], "m = wechseln"),
             ("Modell", _model_label(model), "o = wechseln · O = Menü"),
             ("Effort", _EFFORT_LABELS[effort], "e = wechseln"),
@@ -3358,7 +3409,7 @@ def _menu_loop(stdscr, data: dict):
             _safe_addstr(stdscr, top, 0, head, C["title"])
             _safe_addstr(stdscr, top, len(head), value, C["tutor"])
             _safe_addstr(stdscr, top, len(head) + len(value),
-                         f"   ({hint})", C["foot"])
+                         f"   ({key_hint})", C["foot"])
             top += 1
         top += 1
         for i, row in enumerate(rows):
@@ -3409,10 +3460,12 @@ def _menu_loop(stdscr, data: dict):
             keys = ("↑/↓ bewegen · Enter starten · p = einmaliger Auftrag (auf Kurs: nur dieser Kurs) · "
                     "s = Modus anlegen (auf ↳: überarbeiten, d = täglich zuerst) · "
                     "Leertaste = Gärtner-Auswahl · m = Userspace · "
-                    "o/O = Modell · e = Effort · d = Standard · x = löschen · g = Gärtner · q = beenden")
+                    "b = Backend · o/O = Modell · e = Effort · d = Standard · x = löschen · g = Gärtner · q = beenden")
             _safe_addstr(stdscr, foot, 0, keys, C["foot"])
             # The key line wraps on a normal-width terminal; the countdown goes below all of it.
             foot += (len(keys) - 1) // max(1, stdscr.getmaxyx()[1])
+        if hint:
+            _safe_addstr(stdscr, foot + 2, 0, "  " + hint, C["foot"])
         if autostart and not interacted:
             _safe_addstr(stdscr, foot + 1, 0,
                          f"  ⏱  Autostart {'„' + due['name'] + '“' if auto != default else 'Standard'} "
@@ -3495,6 +3548,19 @@ def _menu_loop(stdscr, data: dict):
             return ("quit", None)
         elif ch == ord("g") and workspaces:
             return ("gaertner", [])
+        elif ch == ord("b"):
+            # Cycle to the next backend. An installed one is switched to (the caller saves
+            # it and re-opens the menu); a missing opencode is offered for install; a
+            # missing Claude Code or agy gets one hint line.
+            backend_cursor = _BACKEND_ORDER[(_BACKEND_ORDER.index(backend_cursor) + 1) % len(_BACKEND_ORDER)]
+            if installed.get(backend_cursor):
+                if backend_cursor != ENGINE:
+                    return ("engine", backend_cursor)
+                hint = ""
+            elif backend_cursor == "opencode":
+                return ("install_opencode", None)
+            else:
+                hint = _BACKEND_HINTS[backend_cursor]
         elif ch == ord("m"):
             medium = _MEDIA[(_MEDIA.index(medium) + 1) % len(_MEDIA)]
             data["medium"] = medium  # persisted by the caller
@@ -3552,11 +3618,70 @@ def _menu_loop(stdscr, data: dict):
             return ("launch", rows[idx])
 
 
+OPENCODE_INSTALL_URL = "https://opencode.ai/v2/install"
+
+
+def _install_opencode(ask=input) -> bool:
+    """Install opencode with its own script, after a y/N question. True when opencode is there
+    afterwards.
+
+    Only from the interactive menu: never from the autostart countdown (the key `b` is the
+    only way in), never without a terminal, never without the yes. The script is fetched
+    with the standard library into a temporary file, run with bash and deleted: no shell
+    pipe. It installs to ~/.opencode/bin and adds that folder to PATH in the shell rc;
+    this process gets the folder on its PATH too, so the launch finds opencode without
+    a new shell.
+    """
+    import tempfile
+    import urllib.request
+    if os.name != "posix" or not shutil.which("bash"):
+        print(f"opencode installieren: Anleitung auf https://opencode.ai/docs (Skript: {OPENCODE_INSTALL_URL}).")
+        return False
+    try:
+        interactive = sys.stdin.isatty() and sys.stdout.isatty()
+    except ValueError:
+        interactive = False
+    if not interactive:
+        print("opencode wird nur im interaktiven Menü installiert.")
+        return False
+    answer = ask(f"opencode installieren? Das Skript von {OPENCODE_INSTALL_URL} wird geladen und mit "
+                 "bash ausgeführt. Es legt opencode in ~/.opencode/bin ab und trägt diesen Ordner "
+                 "in der Shell-rc (z.B. ~/.bashrc) in den PATH ein. [y/N] ")
+    if answer.strip().lower() not in ("y", "yes", "j", "ja"):
+        return False
+    path = None
+    try:
+        with tempfile.NamedTemporaryFile("wb", suffix=".sh", prefix="opencode-install-", delete=False) as fh:
+            path = fh.name
+            with urllib.request.urlopen(OPENCODE_INSTALL_URL, timeout=60) as resp:
+                shutil.copyfileobj(resp, fh)
+        subprocess.run(["bash", path], check=False)
+    except (OSError, ValueError) as exc:
+        print(f"Download oder Installation fehlgeschlagen: {type(exc).__name__}")
+    finally:
+        if path:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+    bin_dir = os.path.expanduser("~/.opencode/bin")
+    if os.path.isdir(bin_dir) and bin_dir not in os.environ.get("PATH", "").split(os.pathsep):
+        os.environ["PATH"] = bin_dir + os.pathsep + os.environ.get("PATH", "")
+    if _has_opencode():
+        print("opencode ist installiert.")
+        return True
+    print("opencode wurde nicht gefunden. Manuell: https://opencode.ai/docs")
+    return False
+
+
 def run_menu() -> int:
     # From the desktop icon there is no TTY — re-open inside konsole running the menu.
     if _needs_konsole_reexec():
+        # `--engine` goes along only when the user gave it; a saved or detected backend is
+        # found again by the new process.
         cmd = ["konsole", "-p", f"tabtitle={_command_name()}", "-e",
-               sys.executable, str(Path(__file__).resolve()), "--engine", ENGINE, "--menu"]
+               sys.executable, str(Path(__file__).resolve()),
+               *(["--engine", _CLI_ENGINE] if _CLI_ENGINE else []), "--menu"]
         try:
             subprocess.Popen(cmd, start_new_session=True, env=_launch_env())
             return 0
@@ -3564,11 +3689,31 @@ def run_menu() -> int:
             print(f"No TTY and no konsole found — run `{_command_name()} --menu` from a terminal.")
             return 1
 
-    data = _ensure_default(_load_registry())
+    _migrate_shortcuts()
     import curses
-    action, ws = curses.wrapper(_menu_loop, data)
-    _save_registry(data)  # persist any default change made with 'd'
-
+    while True:
+        data = _ensure_default(_load_registry())
+        action, ws = curses.wrapper(_menu_loop, data)
+        _save_registry(data)  # persist any default change made with 'd'
+        if action == "engine" and ws in ENGINES:
+            # Saved here, with the registry reloaded under the new backend: its model,
+            # effort and medium are its own. Not swapped inside the curses loop.
+            data["engine"] = ws
+            _save_registry(data)
+            _set_engine(ws)
+            continue
+        if action == "install_opencode":
+            installed = _install_opencode()
+            try:
+                input("Enter zum Fortfahren ")
+            except EOFError:
+                pass
+            if installed:
+                data["engine"] = "opencode"
+                _save_registry(data)
+                _set_engine("opencode")
+            continue
+        break
     if action == "quit":
         return 0
     if action == "launch" and ws:
@@ -3597,49 +3742,154 @@ def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_") or "workspace"
 
 
-def _do_install_remove(remove: bool, workspace: "str | None" = None,
-                       name: "str | None" = None, alias: "str | None" = None) -> int:
+def _kit():
+    """cli_tools_kit's installer classes, or None when the kit is not importable."""
     try:
         from cli_tools_kit import ToolInstaller, ToolMetadata  # type: ignore
     except ImportError:
         try:
             from _shared.tool_installer import ToolInstaller, ToolMetadata  # type: ignore
         except ImportError:
-            print("Error: cli_tools_kit / _shared.tool_installer not found.")
-            return 1
+            return None
+    return ToolInstaller, ToolMetadata
 
-    def _metadata(entry: dict, **over) -> "ToolMetadata":
-        fields = dict(
-            name=entry["name"], desktop_file=entry["desktop_file"], icon=entry["icon"],
-            desc=entry["desc"], tags=entry["tags"], alias=entry["alias"],
-            terminal=entry["terminal"], args=entry["args"])
-        fields.update(over)
-        return ToolMetadata(**fields)
+
+def _tool_metadata(ToolMetadata, entry: dict, **over):
+    fields = dict(
+        name=entry["name"], desktop_file=entry["desktop_file"], icon=entry["icon"],
+        desc=entry["desc"], tags=entry["tags"], alias=entry["alias"],
+        terminal=entry["terminal"], args=entry.get("args"))
+    fields.update(over)
+    return ToolMetadata(**fields)
+
+
+def _do_install_remove(remove: bool, workspace: "str | None" = None,
+                       name: "str | None" = None, alias: "str | None" = None) -> int:
+    kit = _kit()
+    if kit is None:
+        print("Error: cli_tools_kit / _shared.tool_installer not found.")
+        return 1
+    ToolInstaller, ToolMetadata = kit
 
     if workspace:
-        # Per-workspace icon: one thin launcher that calls `<command> <ws>` for this engine.
+        # Per-workspace icon: one thin launcher that calls `openstudy <ws>`; the backend is
+        # the saved choice, as for the main command.
         ws = _abs_path(workspace)
         label = name or Path(ws).name
         slug = _slug(label)
         cmd = _command_name()
-        metas = [_metadata(
-            ENTRIES[ENGINE],
+        metas = [_tool_metadata(
+            ToolMetadata, ENTRIES["openstudy"],
             name=f"{cmd}: {label}",
             desktop_file=f"{cmd}_{slug}.desktop",
             desc=f"Lern-Loop im Workspace {ws}",
             alias=alias or f"{cmd}_{slug}",
-            args=[ws, "--engine", ENGINE],   # appended to the .desktop Exec / alias
+            args=[ws],   # appended to the .desktop Exec / alias
         )]
     else:
-        # Both commands, like bootclaude's variants, with the same course-tree icon.
+        # The one command, with the course-tree icon.
         generated = refresh_icon()
-        metas = [_metadata(entry, icon=str(generated)) if generated else _metadata(entry)
+        metas = [_tool_metadata(ToolMetadata, entry, icon=str(generated)) if generated
+                 else _tool_metadata(ToolMetadata, entry)
                  for entry in ENTRIES.values()]
 
     for meta in metas:
         installer = ToolInstaller(script_path=__file__, metadata=meta)
         installer.remove() if remove else installer.install()
     return 0
+
+
+def _points_here(text: str, script: str) -> bool:
+    """Whether a shortcut's Exec line or an alias command runs this main.py."""
+    import shlex
+    return script in text or shlex.quote(script) in text
+
+
+def _migrate_shortcuts() -> None:
+    """One-time cleanup of the shortcuts the three-command layout installed.
+
+    The umbrella installer does not reconcile shortcuts at login, and a retired entry's
+    shortcut is not an orphan to it (its script still exists). So the menu does it, with
+    the kit's own installer: the `studyclaude` and `studygemini` desktop files and
+    aliases go, and the `openstudy` ones are written again when they still carry
+    `--engine opencode`. Only files that run this main.py are touched. Nothing is
+    printed unless something changed, then one line. Without the kit, nothing happens.
+    """
+    import contextlib
+    import io
+    if os.name != "posix":
+        return
+    kit = _kit()
+    if kit is None:
+        return
+    ToolInstaller, ToolMetadata = kit
+    try:
+        script = os.path.abspath(__file__)
+        apps = os.path.join(os.path.expanduser("~"), ".local", "share", "applications")
+        autostart = os.path.join(os.path.expanduser("~"), ".config", "autostart")
+
+        def installer(entry: dict, **over):
+            return ToolInstaller(script_path=script, metadata=_tool_metadata(
+                ToolMetadata, entry, icon=over.pop("icon", entry["icon"]), **over))
+
+        def desktop_exec(name: str) -> "str | None":
+            try:
+                text = Path(apps, name).read_text(encoding="utf-8")
+            except OSError:
+                return None
+            return next((ln[5:] for ln in text.splitlines() if ln.startswith("Exec=")), "")
+
+        def desktop_icon(name: str, fallback: str) -> str:
+            try:
+                for ln in Path(apps, name).read_text(encoding="utf-8").splitlines():
+                    if ln.startswith("Icon="):
+                        return ln[5:]
+            except OSError:
+                pass
+            return fallback
+
+        def alias_cmd(inst, alias: str) -> "str | None":
+            return inst._load_aliases().get(alias) if os.path.exists(inst._get_aliases_file()) else None
+
+        changed: list = []
+        sink = io.StringIO()
+        with contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
+            for key, entry in _RETIRED_ENTRIES.items():
+                inst = installer(entry)
+                exec_line = desktop_exec(entry["desktop_file"])
+                cmd = alias_cmd(inst, entry["alias"])
+                here_desktop = exec_line is not None and _points_here(exec_line, script)
+                here_alias = cmd is not None and _points_here(cmd, script)
+                if not (here_desktop or here_alias):
+                    continue
+                if here_desktop:
+                    link = os.path.join(autostart, entry["desktop_file"])
+                    if os.path.islink(link):
+                        os.unlink(link)       # would dangle once the desktop file is gone
+                    # The alias goes too, but only when it is ours.
+                    installer(entry, alias=entry["alias"] if here_alias else None).remove()
+                else:                          # alias only: a CLI-only variant removes just that
+                    installer(entry, tags=["CLI"]).remove()
+                changed.append(f"{key} entfernt")
+            new = ENTRIES["openstudy"]
+            exec_line = desktop_exec(new["desktop_file"])
+            inst = installer(new)
+            cmd = alias_cmd(inst, new["alias"])
+            stale_desktop = (exec_line is not None and _points_here(exec_line, script)
+                             and "--engine" in exec_line)
+            stale_alias = cmd is not None and _points_here(cmd, script) and "--engine" in cmd
+            if stale_desktop:
+                alias_ours = cmd is None or _points_here(cmd, script)
+                installer(new, icon=desktop_icon(new["desktop_file"], new["icon"]),
+                          alias=new["alias"] if alias_ours else None).install()
+                changed.append("openstudy-Verknüpfung erneuert")
+            elif stale_alias:
+                installer(new, tags=["CLI"]).install()
+                changed.append("openstudy-Alias erneuert")
+    except Exception:
+        return          # a cleanup must never keep the menu from opening
+    if changed:
+        print("Verknüpfungen aufgeräumt: " + ", ".join(changed) + ". Es gibt nur noch `openstudy`.")
 
 
 def _icon_courses(workspaces: list) -> list:
@@ -4136,10 +4386,11 @@ def _wochenvorbereitung_main(args) -> int:
 
 
 def _main() -> int:
-    parser = argparse.ArgumentParser(prog="study", description=str(ENTRIES["claude"]["desc"]).replace("Claude", "Claude/opencode/agy"))
+    parser = argparse.ArgumentParser(prog="study", description=str(ENTRIES["openstudy"]["desc"]))
     parser.add_argument("--engine", choices=ENGINES, default=None,
-                        help="agent to run the session in (default: opencode, else claude or gemini (agy) "
-                             "when installed; STUDY_ENGINE overrides the default)")
+                        help="backend to run the session in, for scripts and timers; it is never saved "
+                             "(default: STUDY_ENGINE, else the backend chosen in the menu, else the "
+                             "first installed of opencode, claude, gemini (agy))")
     parser.add_argument("workspace", nargs="?", default=None,
                         help="workspace folder (default: the registered default course)")
     parser.add_argument("--advertise", action="store_true", help="emit installer metadata JSON")
@@ -4184,15 +4435,15 @@ def _main() -> int:
                         help="set the working medium the sessions use (xournalpp | board); "
                              "also toggled in the menu with `m`")
     parser.add_argument("--set-model", metavar="MODEL", dest="set_model", default=None,
-                        help="set the model the sessions launch with: opus, sonnet, haiku, fable "
-                             "(studyclaude) / gemini, neon, carbon, haiku, sonnet, opus (openstudy) / "
-                             "gemini, neon, carbon (studygemini); with opencode/gemini also `standard` "
-                             "or any provider/model id (opencode) / model id from `agy models` (studygemini); "
-                             "also switched in the menu with `o` / `O`")
+                        help="set the model the sessions launch with, for the active backend: opus, sonnet, "
+                             "haiku, fable (Claude Code) / gemini, neon, carbon, haiku, sonnet, opus "
+                             "(opencode) / gemini, neon, carbon (agy); with opencode and agy also "
+                             "`standard`, any provider/model id (opencode) or a model id from "
+                             "`agy models` (agy); also switched in the menu with `o` / `O`")
     parser.add_argument("--add-model", metavar="MODEL", dest="add_model", default=None,
-                        help="openstudy / studygemini: add a model id to the `o` list and pick it")
+                        help="opencode / agy: add a model id to the `o` list and pick it")
     parser.add_argument("--remove-model", metavar="MODEL", dest="remove_model", default=None,
-                        help="openstudy / studygemini: drop a model added with --add-model")
+                        help="opencode / agy: drop a model added with --add-model")
     parser.add_argument("--set-effort", metavar="EFFORT", dest="set_effort", default=None,
                         choices=list(_EFFORTS),
                         help="set the effort the sessions launch with (low | medium | high | xhigh | max); "
@@ -4233,6 +4484,8 @@ def _main() -> int:
                         help="print the launch argv and exit (no launch)")
     args = parser.parse_args()
     if args.engine:
+        global _CLI_ENGINE
+        _CLI_ENGINE = args.engine
         _set_engine(args.engine)
 
     if args.advertise:                      # (also handled pre-import above)
@@ -4333,7 +4586,7 @@ def _main() -> int:
         return 0
     if args.add_model or args.remove_model:
         if ENGINE == "claude":
-            print("--add-model / --remove-model are for openstudy / studygemini (opencode / gemini engine).")
+            print("--add-model / --remove-model are for the opencode and agy backends.")
             return 1
         if args.add_model:
             try:

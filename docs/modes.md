@@ -7,7 +7,7 @@ described here.
 ## Begleiter
 
 The Begleiter is the default persona and the menu's top row as soon as one
-course is registered. Picking it (or running `studyclaude --begleiter`) launches
+course is registered. Picking it (or running `openstudy --begleiter`) launches
 one session at the courses' common parent folder, like the Gärtner, with every
 course's dossier, your upcoming exams, the Wochenplan and the current time. It
 works from the clock:
@@ -28,7 +28,7 @@ works from the clock:
    it suggests, and then starts.
 
 It is the automatic default whenever you never chose one, and `d` on its row or
-`studyclaude --set-default begleiter` sets it explicitly. The tab „Profil“ may sit on
+`openstudy --set-default begleiter` sets it explicitly. The tab „Profil“ may sit on
 any of your boards (found by name); Häppchen go on each course's own board.
 
 ## Dossiers
@@ -46,7 +46,7 @@ folder; with a mode as the default they fall back to the first course.)
 The menu's second row (shown as soon as one course exists) is **⚡ Quickie**
 — one short Häppchen, about five minutes, nothing else. It is the low-threshold
 entry for days when a full session feels like too much: pick it (or run
-`studyclaude --quickie`) and the session greets you in one sentence, picks a course
+`openstudy --quickie`) and the session greets you in one sentence, picks a course
 in half a sentence when there are several (no file reading first — the dossiers
 suffice), and opens one small, self-contained, deliberately *winnable* task in
 the active medium, following that course's `CLAUDE.md` mechanics scaled down to
@@ -60,7 +60,7 @@ The launcher keeps a streak in the registry (`quickies`: last date, days in a
 row, total) and shows it on the row — `· Serie: 3 Tage` while the streak is
 alive (a Quickie today or yesterday), `· 12 Quickies, zuletzt 11.10.` otherwise. The session gets
 the numbers to mention in its greeting. A launch counts as a Quickie; the
-launcher never judges whether you finished. `studyclaude --set-default quickie`
+launcher never judges whether you finished. `openstudy --set-default quickie`
 (or `d` on the row) makes it the 10s autostart target.
 
 The Quickie never builds a course overview.
@@ -76,7 +76,7 @@ modes you already have) and follow up on what is still open (goal, one course or
 steps, the duration, the medium, what should exist at the end), each follow-up with a few
 answers to pick from. Then it shows you a short name and a written-out instruction. After your
 OK it saves both itself with
-`studyclaude --save-mode NAME` (the instruction on stdin) as a named mode (`saved_modes` in the
+`openstudy --save-mode NAME` (the instruction on stdin) as a named mode (`saved_modes` in the
 registry) and offers to start it right away. The session starts at the courses' common root,
 like the Begleiter. `s` on a course row does the same inside that course and binds the mode to
 it, `s` on any other row is the same as the mode row. From the shell, use
@@ -99,7 +99,7 @@ is not kept. From the shell, use `--auftrag "TEXT" [WORKSPACE]`.
 is the menu's default instead of the stored one: the cursor starts on it, the row says
 `★ startet heute zuerst`, and the 10s autostart runs it. Done is not the same as launched,
 because a launch can be cut off. The session reports it itself: a daily mode's Auftrag ends
-with the instruction to run `studyclaude --mode-done NAME` once everything for the day is
+with the instruction to run `openstudy --mode-done NAME` once everything for the day is
 prepared, or when there is nothing to prepare. That writes today's date into the mode
 (`done`), and the stored default (the Begleiter, unless changed) is back until midnight. A
 daily mode started again on the same day is told to check what exists and build only what
@@ -126,7 +126,7 @@ registered has no pick to make and ignores it.
 ## Gärtner
 
 The Gärtner is a maintenance session, not a study session: no Häppchen, no
-tutoring. Press `g` in the menu (or run `studyclaude --gaertner`) and tell it in chat
+tutoring. Press `g` in the menu (or run `openstudy --gaertner`) and tell it in chat
 what to do with your courses — clean one up, merge two into one, revise a
 course's `CLAUDE.md` against the current template. It gets every course's
 dossier and your upcoming exams, greets you, names up to three things it notices
@@ -137,12 +137,12 @@ asks what you want to tackle. It starts at the courses' common parent folder.
 checked; `Space` toggles a course, `Enter` or `Esc` goes back. Courses checked
 when you press `g` are named as the focus; the others are there for comparison
 and change only when you say so.
-From a script, `studyclaude --gaertner PFAD…` sets the focus; a path that is not
+From a script, `openstudy --gaertner PFAD…` sets the focus; a path that is not
 registered is shown but not registered.
 
 Before anything that moves, deletes or merges files, or changes the course list,
 it shows a short plan and waits for your OK. It changes the course list only
-through `studyclaude --register` / `--unregister`, never by editing the registry file,
+through `openstudy --register` / `--unregister`, never by editing the registry file,
 and moves what should go into `_archiv/` inside the course instead of deleting
 it, unless you ask for deletion. After a merge it re-estimates the `Fortschritt:`
 line and sets `Übersicht: fehlt`, so the next study session builds a new overview.
@@ -150,7 +150,7 @@ The Gärtner keeps no state and does not count towards the Quickie streak.
 
 ## Wochenvorbereitung
 
-`studyclaude --wochenvorbereitung {woche,morgen,beginn,abend}` prepares the appointment tabs of
+`openstudy --engine claude --wochenvorbereitung {woche,morgen,beginn,abend}` prepares the appointment tabs of
 the week on the Tutor Board without supervision. It is not a menu mode. Timers call it on
 a machine that reaches the board and the course folders. Unit templates are in
 `templates/systemd/`; copy and enable them yourself, there is no installer for them.

@@ -1,13 +1,41 @@
-# study (studyclaude + openstudy) — maintainer notes
+# study (openstudy) — maintainer notes
 
 Merged on 2026-10-31 from two repos: studyclaude (this one, with the history) and openstudy
 (its opencode fork, created the same day by `git archive` at studyclaude 74b699b, then
-archived). One `main.py`; `ENGINE` (`claude` | `opencode`, set by `--engine` or
-`STUDY_ENGINE`) changes only `_backend_launch`, `_opening_args`, the subagent sentence in
-`_prompt_common`, `_launch_env`, the names (`_command_name`) and which `engines.<engine>`
-settings apply. The installer advertises two entries (`studyclaude`, `openstudy`), each
-with `args` `--engine X`; `--install` / `--remove` handle both, because the kit no longer
-passes an entry's args to the lifecycle commands (cli-tools-kit 602af85).
+archived). One `main.py`, one command: `openstudy`. `ENGINE` (`claude` | `opencode` |
+`gemini`) changes only `_backend_launch`, `_opening_args`, the subagent sentence in
+`_prompt_common`, `_launch_env` and which `engines.<engine>` settings apply.
+`_command_name()` is always `openstudy`. `studyclaude` and `studygemini` are retired
+commands (`_RETIRED_ENTRIES`); `--engine X` stays as a flag for scripts and the systemd
+units, which call `main.py --engine claude --wochenvorbereitung ...`.
+
+**Backend choice.** `_initial_engine` takes, first match wins: `STUDY_ENGINE` (the
+`--engine` flag overrides it later and sets `_CLI_ENGINE`), the saved choice (top-level
+`engine` in the registry, outside `engines`) if `_has_<backend>()` is true on this host,
+then detection in the order opencode, claude, agy. A host without the saved backend falls
+back and does not overwrite it. Flag and variable never write it; only a menu switch does.
+`_detect_backends()` checks files only (`shutil.which`, `~/.opencode/bin/opencode`,
+`~/.local/bin/agy`, `~/.claude/local/claude`, `~/.local/bin/claude`); the menu runs it on
+open and after an install. The menu's Backend row (`_backend_row`) lists the three with
+`installiert`/`fehlt`; `b` returns an action from `_menu_loop` (`("engine", name)` or
+`("install_opencode", None)`), and `run_menu` saves, calls `_set_engine`, reloads the
+registry and re-enters the menu. No engine swap happens inside curses. With no backend
+there is no autostart countdown. A missing Claude Code or agy gets a hint line only.
+`_install_opencode` asks y/N outside curses, downloads `OPENCODE_INSTALL_URL`
+(`https://opencode.ai/v2/install`) with urllib into a temp file, runs it with bash and
+deletes it. It never runs without a tty, without the yes, or from the countdown. The script
+installs to `~/.opencode/bin` and edits the shell rc; `_launch_env` and `os.environ["PATH"]`
+carry that folder so the session starts without a new shell. The konsole re-exec passes
+`--engine` only when the user gave it.
+
+**Shortcut migration.** The umbrella installer does not reconcile shortcuts at login and
+does not treat retired entries as orphans (their script still exists). So `_migrate_shortcuts`
+runs at menu start: it removes the `studyclaude`/`studygemini` desktop files, autostart
+links and aliases and rewrites the `openstudy` ones that still carry `--engine`, through
+cli_tools_kit's `ToolInstaller`/`ToolMetadata`, never by editing `~/.tools_aliases`. It only
+touches files that point at this `main.py`, skips silently without the kit, is idempotent
+and prints one line when it changed something. Per-workspace shortcuts are named
+`openstudy_<slug>` and carry no `--engine`; older `studyclaude_<slug>` ones keep working.
 
 Facts tested 2026-10-31 on opencode v2.1.2: `instructions` in `OPENCODE_CONFIG_CONTENT`
 loads both files (needs `--standalone`); CLAUDE.md in cwd is NOT loaded; the TUI has
@@ -31,10 +59,9 @@ rewritten each time (the folder name hashes prompt, course file and board URL, n
 token). Any failure leaves tutor-board out and prints one line. Neither link nor token goes
 to output or messages. `_prompt_dir` removes `agy-<16 hex>` folders older than a day.
 
-**openstudy is the default (user, 2026-10-31)**, because opencode reaches any provider,
-free and local models included. Without `--engine` and `STUDY_ENGINE`, `_initial_engine`
-picks opencode, claude only on a host with Claude Code and no opencode; only the
-openstudy entry has `default_autostart`. The README leads with openstudy. Models per
+**opencode is the default backend (user, 2026-10-31)**, because opencode reaches any
+provider, free and local models included. The one `openstudy` entry has
+`default_autostart`. Models per
 engine: claude takes the Anthropic aliases; opencode also takes `standard`
 (`OPENCODE_STANDARD`: the launch sets no model, so the user's opencode config
 decides) and any `provider/model` id. Only a registry created fresh gets `gemini`
@@ -534,7 +561,7 @@ Rules to keep:
 
 The engine is global (this one `main.py`) so loop improvements propagate to every
 subject. The entry points are specific: `--install <ws> --name X` generates a thin
-per-workspace `.desktop` icon whose `Exec` passes that workspace. Each exam gets a
+per-workspace `.desktop` icon (`openstudy_<slug>`) whose `Exec` passes that workspace and no `--engine`. Each exam gets a
 one-click resume icon that doubles as a passive deadline nudge, with no code
 duplication.
 
