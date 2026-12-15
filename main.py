@@ -169,7 +169,6 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import courses as course_list  # noqa: E402  (sibling module, see above)
-import usage_guard  # noqa: E402
 import icon as course_icon  # noqa: E402
 import wochenvorbereitung as wv  # noqa: E402
 
@@ -794,7 +793,6 @@ def _add_model(model: str) -> str:
         extra.append(model)
     data["extra_models"] = extra
     data["model"] = model
-    data.pop(_GUARD_RESTORE_KEY, None)
     _save_registry(data)
     return model
 
@@ -816,7 +814,6 @@ def _remove_model(model: str) -> bool:
 def _set_model(model: str) -> str:
     data = _load_registry()
     data["model"] = model
-    data.pop(_GUARD_RESTORE_KEY, None)   # a hand-set pick sticks
     _save_registry(data)
     return model
 
@@ -824,7 +821,6 @@ def _set_model(model: str) -> str:
 def _set_effort(effort: str) -> str:
     data = _load_registry()
     data["effort"] = effort
-    data.pop(_GUARD_RESTORE_KEY, None)   # a hand-set pick sticks
     _save_registry(data)
     return effort
 
@@ -3243,49 +3239,14 @@ def _menu_rows(workspaces: list, saved: list = ()) -> list:
     return modes + workspaces + [_ADD_SENTINEL]
 
 
-# Usage guard (user, 2026-11-01): at or above this share of the Claude subscription
-# (session or weekly), the menu does not autostart and pre-selects Sonnet at medium.
-# The previous pick is kept in the registry and restored once usage is below again;
-# changing model or effort by hand in between makes that choice stick instead.
-USAGE_HALT_PERCENT = 90.0
-_GUARD_MODEL, _GUARD_EFFORT = "sonnet", "medium"
-_GUARD_RESTORE_KEY = "usage_guard_restore"
+def _restore_guard_pick(data: dict) -> None:
+    """One-time: a registry left by the removed usage guard gets its held model/effort back."""
+    held = data.pop("usage_guard_restore", None)
+    if isinstance(held, dict):
+        data.update({k: v for k, v in held.items() if k in ("model", "effort") and isinstance(v, str) and v})
 
 
-def _usage_percent() -> "float | None":
-    return usage_guard.current_percent()
-
-
-def _weekly_percent() -> "float | None":
-    return usage_guard.current_percent(usage_guard.weekly_percent)
-
-
-def _apply_usage_guard(data: dict) -> "float | None":
-    """Check usage before the menu opens; returns the percent when the guard holds,
-    else None. Only the claude engine runs on the subscription. An unreadable
-    usage leaves the menu as it always was."""
-    if ENGINE != "claude":
-        return None
-    pct = _usage_percent()
-    if pct is None:
-        return None
-    restore = data.get(_GUARD_RESTORE_KEY)
-    if pct < USAGE_HALT_PERCENT:
-        if isinstance(restore, dict):
-            data["model"] = restore.get("model") or data.get("model")
-            data["effort"] = restore.get("effort") or data.get("effort")
-            data.pop(_GUARD_RESTORE_KEY, None)
-        return None
-    if not isinstance(restore, dict):
-        model = str(data.get("model") or _default_model())
-        effort = str(data.get("effort") or DEFAULT_EFFORT)
-        if (model, effort) != (_GUARD_MODEL, _GUARD_EFFORT):
-            data[_GUARD_RESTORE_KEY] = {"model": model, "effort": effort}
-    data["model"], data["effort"] = _GUARD_MODEL, _GUARD_EFFORT
-    return pct
-
-
-def _menu_loop(stdscr, data: dict, usage_halt: "float | None" = None):
+def _menu_loop(stdscr, data: dict):
     import curses
     curses.curs_set(0)
     stdscr.timeout(200)  # ms poll, so the 10s countdown can tick without a keypress
@@ -3302,7 +3263,7 @@ def _menu_loop(stdscr, data: dict, usage_halt: "float | None" = None):
     multi = False        # the multiselect for the Gärtner's focus: Space opens it
     checked: list = []
     idx = rows.index(auto) if auto in rows else 0
-    autostart = bool(auto) and bool(workspaces) and usage_halt is None
+    autostart = bool(auto) and bool(workspaces)
     interacted = False
     start = time.monotonic()
     exams = _exam_banner_lines() + _conflict_banner_lines() + _course_error_lines(data)   # read once: the menu lives for seconds, not hours
@@ -3333,11 +3294,6 @@ def _menu_loop(stdscr, data: dict, usage_halt: "float | None" = None):
             for j, (text, severity) in enumerate(exams):
                 _safe_addstr(stdscr, top + 1 + j, 0, text, C[severity])
             top += len(exams) + 2   # banner + its heading + one blank line
-        if usage_halt is not None:
-            _safe_addstr(stdscr, top, 0,
-                         f"  ⚠ Claude-Nutzung bei {usage_halt:.0f} % — kein Autostart, "
-                         f"Sonnet/medium vorgewählt. Enter startet.", C["count"])
-            top += 2
         for label, value, hint in (
             ("Userspace", _MEDIUM_LABELS[medium], "m = wechseln"),
             ("Modell", _model_label(model), "o = wechseln · O = Menü"),
@@ -3491,16 +3447,13 @@ def _menu_loop(stdscr, data: dict, usage_halt: "float | None" = None):
             curr_idx = models_list.index(model) if model in models_list else -1
             model = models_list[(curr_idx + 1) % len(models_list)]
             data["model"] = model  # persisted by the caller
-            data.pop(_GUARD_RESTORE_KEY, None)   # a hand-picked model sticks
         elif ch in (ord("O"), ord("M")):
             full = _available_models(full=True) if ENGINE != "claude" else models_list
             model = _model_selection_menu(stdscr, C, full, model)
             data["model"] = model  # persisted by the caller
-            data.pop(_GUARD_RESTORE_KEY, None)
         elif ch == ord("e"):
             effort = _EFFORTS[(_EFFORTS.index(effort) + 1) % len(_EFFORTS)]
             data["effort"] = effort  # persisted by the caller
-            data.pop(_GUARD_RESTORE_KEY, None)
         elif ch == ord("d") and _is_saved_row(rows[idx]):
             # On a saved mode `d` switches daily on and off; it never becomes the stored default.
             mode = _find_mode(data, rows[idx][len(_SAVED_PREFIX):])
@@ -3557,10 +3510,10 @@ def run_menu() -> int:
             return 1
 
     data = _ensure_default(_load_registry())
-    usage_halt = _apply_usage_guard(data)
+    _restore_guard_pick(data)
     _save_registry(data)
     import curses
-    action, ws = curses.wrapper(_menu_loop, data, usage_halt)
+    action, ws = curses.wrapper(_menu_loop, data)
     _save_registry(data)  # persist any default change made with 'd'
 
     if action == "quit":
@@ -3978,15 +3931,6 @@ def _wv_muster_cards(cfg: "wv.Config", now: datetime, feed: str, dry_run: bool,
     return failed
 
 
-def _wv_save_budget(cfg: "wv.Config", phase: str) -> None:
-    """Run on Sonnet at medium while less than 10 % of the weekly Claude limit remains (user,
-    2026-12-12). An unreadable usage changes nothing."""
-    pct = _weekly_percent()
-    if pct is not None and pct >= USAGE_HALT_PERCENT:
-        _wv_log(f"{phase}: Wochenlimit zu {pct:.0f} % verbraucht, Lauf auf {_GUARD_MODEL}/{_GUARD_EFFORT}")
-        cfg.model, cfg.effort = _GUARD_MODEL, _GUARD_EFFORT
-
-
 def _wochenvorbereitung_main(args) -> int:
     phase = args.wochenvorbereitung
     try:
@@ -4067,8 +4011,6 @@ def _wochenvorbereitung_main(args) -> int:
     except wv.ConfigError as exc:
         print(f"Wochenvorbereitung: {exc}", file=sys.stderr)
         return 2
-    if groups or (phase == "morgen" and cfg.muster and feed and not args.termin):
-        _wv_save_budget(cfg, phase)
     failed = steps_failed
     prompt = _wv_prompt()
     for note in source.notes:

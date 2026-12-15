@@ -55,8 +55,6 @@ def spawns(monkeypatch, tmp_path):
     for prefix in m._ENV_PREFIXES:                          # a host's real feed must not leak in
         monkeypatch.delenv(prefix + "FEED_DIR", raising=False)
     monkeypatch.setenv("CLAUDE_TIER_OVERRIDE", "max")
-    monkeypatch.setattr(m, "_usage_percent", lambda: None)   # no usage request from a test
-    monkeypatch.setattr(m, "_weekly_percent", lambda: None)
     monkeypatch.setattr(m.os, "chdir", lambda d: rec.update(cwd=d))
     monkeypatch.setattr(m.os, "execvpe", lambda prog, argv, env: rec["exec"].append(argv))
     monkeypatch.setattr(m.subprocess, "Popen", lambda cmd, **k: rec["popen"].append(cmd))
@@ -822,84 +820,12 @@ def test_menu_countdown_survives_a_window_resize(monkeypatch, tmp_path):
     assert m._menu_loop(screen, data) == ("begleiter", None)
 
 
-# --- usage guard ------------------------------------------------------------------
-
-def test_menu_with_usage_halt_waits_instead_of_autostarting(monkeypatch, tmp_path):
-    """At high usage the countdown never fires: the elapsed clock reads the menu,
-    the key that follows decides. Without the guard this returns the Begleiter."""
-    import collections
-    monkeypatch.setattr(curses, "curs_set", lambda _: None)
-    monkeypatch.setattr(m, "_init_colors", lambda: collections.defaultdict(int))
-    monkeypatch.setattr(m, "_available_models", lambda: ["opus", "sonnet"])
-    monkeypatch.setattr(m, "_exam_banner_lines", lambda: [])
-    monkeypatch.setattr(m.time, "monotonic", lambda: 999.0)
-    data = {"workspaces": [str(tmp_path)], "default": m._BEGLEITER_SENTINEL}
-    screen = MockCursesScreen([-1, -1, ord("q")])
-    assert m._menu_loop(screen, data, 95.0) == ("quit", None)
-    assert any("95 %" in text for _, _, text, _ in screen.rendered_lines)
-
-
-def test_usage_guard_picks_sonnet_medium_and_restores_later(monkeypatch):
-    data = {"model": "opus", "effort": "high"}
-    monkeypatch.setattr(m, "_usage_percent", lambda: 92.0)
-    assert m._apply_usage_guard(data) == 92.0
-    assert (data["model"], data["effort"]) == ("sonnet", "medium")
-    assert m._apply_usage_guard(data) == 92.0   # a second halted start keeps the original
-    assert data[m._GUARD_RESTORE_KEY] == {"model": "opus", "effort": "high"}
-    monkeypatch.setattr(m, "_usage_percent", lambda: 40.0)
-    assert m._apply_usage_guard(data) is None
-    assert (data["model"], data["effort"]) == ("opus", "high")
-    assert m._GUARD_RESTORE_KEY not in data
-
-
-def test_set_model_and_effort_drop_the_guard_restore_note(monkeypatch):
+def test_restore_guard_pick_brings_back_the_held_choice_and_drops_the_key():
     data = {"model": "sonnet", "effort": "medium",
-            m._GUARD_RESTORE_KEY: {"model": "opus", "effort": "high"}}
-    monkeypatch.setattr(m, "_load_registry", lambda: data)
-    monkeypatch.setattr(m, "_save_registry", lambda d: None)
-    m._set_model("fable")
-    assert m._GUARD_RESTORE_KEY not in data and data["model"] == "fable"
-    data[m._GUARD_RESTORE_KEY] = {"model": "opus", "effort": "high"}
-    m._set_effort("low")
-    assert m._GUARD_RESTORE_KEY not in data and data["effort"] == "low"
-
-
-@pytest.mark.parametrize("pct, model", [(89.0, "fable"), (90.0, "sonnet"), (None, "fable")])
-def test_unattended_run_uses_sonnet_when_the_week_is_nearly_used_up(monkeypatch, pct, model):
-    monkeypatch.setattr(m, "_weekly_percent", lambda: pct)
-    monkeypatch.setattr(m, "_wv_log", lambda line: None)
-    cfg = types.SimpleNamespace(model="fable", effort=None)
-    m._wv_save_budget(cfg, "abend")
-    assert cfg.model == model
-    argv, _ = m._backend_headless("p", "/tmp", None, "go", model=cfg.model, effort=cfg.effort)
-    assert argv[argv.index("--model") + 1] == model
-    assert ("--effort" in argv) == (model == "sonnet")
-    if model == "sonnet":
-        assert argv[argv.index("--effort") + 1] == "medium"
-
-
-def test_usage_guard_stays_out_when_usage_is_unknown_or_engine_is_opencode(monkeypatch):
-    data = {"model": "opus", "effort": "high"}
-    monkeypatch.setattr(m, "_usage_percent", lambda: None)
-    assert m._apply_usage_guard(data) is None
-    monkeypatch.setattr(m, "_usage_percent", lambda: 99.0)
-    monkeypatch.setattr(m, "ENGINE", "opencode")
-    assert m._apply_usage_guard(data) is None
-    assert (data["model"], data["effort"]) == ("opus", "high")
-
-
-def test_hand_picked_effort_drops_the_restore_note(monkeypatch, tmp_path):
-    import collections
-    monkeypatch.setattr(curses, "curs_set", lambda _: None)
-    monkeypatch.setattr(m, "_init_colors", lambda: collections.defaultdict(int))
-    monkeypatch.setattr(m, "_available_models", lambda: ["opus", "sonnet"])
-    monkeypatch.setattr(m, "_exam_banner_lines", lambda: [])
-    data = {"workspaces": [str(tmp_path)], "default": m._BEGLEITER_SENTINEL,
-            "model": "sonnet", "effort": "medium",
-            m._GUARD_RESTORE_KEY: {"model": "opus", "effort": "high"}}
-    screen = MockCursesScreen([ord("e"), ord("q")])
-    m._menu_loop(screen, data, 95.0)
-    assert m._GUARD_RESTORE_KEY not in data and data["effort"] == "high"
+            "usage_guard_restore": {"model": "opus", "effort": ""}}
+    m._restore_guard_pick(data)
+    assert (data["model"], data["effort"]) == ("opus", "medium")
+    assert "usage_guard_restore" not in data
 
 
 def test_menu_shows_the_default_for_a_model_the_engine_does_not_know(monkeypatch, tmp_path):

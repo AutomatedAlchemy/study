@@ -554,6 +554,8 @@ bypasses `tier_effort` on purpose: choosing `high` in the menu on a Max host mus
 give high, or the switch would be a lie. The menu label for the medium row reads
 "Userspace"; the registry key, the templates and the code all still say `medium`.
 
+No automatic switching of model, effort or autostart based on Claude usage limits (owner, 2026-12-15).
+
 The `o` cycle lists the Anthropic models (`_ANTHROPIC_MODELS`; under opencode also
 `standard` and the free models), and `_available_models` appends whatever the
 registry currently holds so a pinned value stays visible. `_current_model` accepts
