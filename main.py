@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""study — spawn a Claude Code or opencode session that runs a personalized exam-prep Lern-Loop.
+"""study — spawn a Claude Code, opencode, or agy (Antigravity CLI) session that runs a personalized exam-prep Lern-Loop.
 
-One codebase, two engines: `--engine opencode` (command `openstudy`, the default) and
-`--engine claude` (command `studyclaude`). The engine only changes how the session is
-launched and which model/effort/medium settings apply; the Lern-Loop, menu and courses
-are the same.
+One codebase, three engines: `--engine opencode` (command `openstudy`, the default),
+`--engine claude` (command `studyclaude`), and `--engine gemini` (command `studygemini`,
+using `agy`). The engine only changes how the session is launched and which
+model/effort/medium settings apply; the Lern-Loop, menu and courses are the same.
 
 A classclaude/surfclaude/bootclaude sibling. Launches a `claude` session straight
 inside an exam-prep **workspace folder** and kicks off that folder's "Lern-Loop".
@@ -57,7 +57,7 @@ _ENTRY_COMMON = {
     "autostart_conditions": ["time_window"],
     # Deliberately NO skill_name: this is an agent you talk to, not a skill.
 }
-# One entry per engine, like bootclaude's variants: two commands, one script.
+# One entry per engine, like bootclaude's variants: three commands, one script.
 ENTRIES = {
     "claude": dict(_ENTRY_COMMON, **{
         "name": "studyclaude",
@@ -77,6 +77,16 @@ ENTRIES = {
         "args": ["--engine", "opencode"],
         "alias": "openstudy",
         "default_autostart": True,
+    }),
+    "gemini": dict(_ENTRY_COMMON, **{
+        "name": "studygemini",
+        "desktop_file": "studygemini.desktop",
+        "icon": os.path.join(_ICON_DIR, "openstudy.svg"),
+        "desc": "Spawn an agy (Antigravity CLI) session that runs a personalized exam-prep Lern-Loop in a workspace",
+        "args": ["--engine", "gemini"],
+        "alias": "studygemini",
+        # Off by default so it does not race openstudy's menu at login.
+        "default_autostart": False,
     }),
 }
 
@@ -100,8 +110,8 @@ TEMPLATE_DIR = SCRIPT_DIR / "templates"
 # ----------------------------------------------------------------------------
 # engine: which agent a session runs in (`--engine`, set once at start-up)
 # ----------------------------------------------------------------------------
-ENGINES = ("claude", "opencode")
-_COMMANDS = {"claude": "studyclaude", "opencode": "openstudy"}
+ENGINES = ("claude", "opencode", "gemini")
+_COMMANDS = {"claude": "studyclaude", "opencode": "openstudy", "gemini": "studygemini"}
 # Old prefixes keep working as fallbacks for one release (README, "Environment").
 _ENV_PREFIXES = ("STUDY_", "STUDYCLAUDE_", "OPENSTUDY_")
 
@@ -120,13 +130,24 @@ def _has_opencode() -> bool:
         os.path.expanduser("~/.opencode/bin/opencode"))
 
 
+def _has_agy() -> bool:
+    return bool(shutil.which("agy")) or os.path.isfile(
+        os.path.expanduser("~/.local/bin/agy"))
+
+
 def _initial_engine() -> str:
-    """``STUDY_ENGINE`` when valid, else opencode — or claude on a host that has
-    Claude Code but no opencode."""
+    """``STUDY_ENGINE`` when valid, else opencode — or claude/gemini on a host that
+    lacks opencode."""
     value = (_env("ENGINE") or "").strip().lower()
     if value in ENGINES:
         return value
-    return "claude" if not _has_opencode() and shutil.which("claude") else "opencode"
+    if _has_opencode():
+        return "opencode"
+    if shutil.which("claude"):
+        return "claude"
+    if _has_agy():
+        return "gemini"
+    return "opencode"
 
 
 ENGINE = _initial_engine()
@@ -138,7 +159,7 @@ def _set_engine(name: str) -> None:
 
 
 def _command_name() -> str:
-    """The command the user typed for this engine: `studyclaude` or `openstudy`."""
+    """The command the user typed for this engine: `studyclaude`, `openstudy` or `studygemini`."""
     return _COMMANDS[ENGINE]
 
 # `tier` is a sibling module. Running main.py directly puts SCRIPT_DIR on the
@@ -237,10 +258,12 @@ def _launch_env() -> dict:
     # session. A Lern-Loop backgrounds a wait and the odd manim render —
     # nothing here is worth reclaiming.
     env["CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP"] = "1"
-    # opencode installs to ~/.opencode/bin, which a .desktop launch lacks.
-    oc_bin = os.path.expanduser("~/.opencode/bin")
-    if os.path.isdir(oc_bin) and oc_bin not in env.get("PATH", "").split(os.pathsep):
-        env["PATH"] = oc_bin + os.pathsep + env.get("PATH", "")
+    # opencode installs to ~/.opencode/bin and agy lives in ~/.local/bin,
+    # both of which a .desktop launch lacks.
+    for extra_bin in ("~/.opencode/bin", "~/.local/bin"):
+        path_dir = os.path.expanduser(extra_bin)
+        if os.path.isdir(path_dir) and path_dir not in env.get("PATH", "").split(os.pathsep):
+            env["PATH"] = path_dir + os.pathsep + env.get("PATH", "")
     return env
 
 
@@ -312,15 +335,34 @@ OPENCODE_STANDARD = "standard"
 _OPENCODE_ID = re.compile(r"^[\w.-]+/\S+$")
 
 
+# agy (Antigravity CLI) model ids per menu alias. `standard` omits --model and
+# --effort so the user's own ~/.gemini/antigravity-cli/settings.json applies.
+_AGY_MODEL_IDS = {
+    "gemini": "gemini-4-hydrogen",
+    "neon": "gemini-4-neon",
+    "carbon": "gemini-4-carbon",
+}
+AGY_DEFAULT_MODEL = "gemini"
+AGY_STANDARD = "standard"
+_AGY_ID = re.compile(r"^[\w.]+[-/][\w./:-]+$")
+
+
 def _default_model() -> str:
-    return DEFAULT_MODEL if ENGINE == "claude" else OPENCODE_DEFAULT_MODEL
+    if ENGINE == "claude":
+        return DEFAULT_MODEL
+    if ENGINE == "gemini":
+        return AGY_DEFAULT_MODEL
+    return OPENCODE_DEFAULT_MODEL
 
 
 def _known_model(model: str) -> bool:
     """claude takes the Anthropic aliases; opencode takes its own aliases,
-    `standard` and any `provider/model` id."""
+    `standard` and any `provider/model` id; gemini (agy) takes the Gemini 4
+    aliases, `standard` and any model id with `-` or `/`."""
     if ENGINE == "claude":
         return model in _ANTHROPIC_MODELS
+    if ENGINE == "gemini":
+        return model in _AGY_MODEL_IDS or model == AGY_STANDARD or bool(_AGY_ID.match(model))
     return model in _OPENCODE_MODEL_IDS or model == OPENCODE_STANDARD or bool(_OPENCODE_ID.match(model))
 
 
@@ -341,10 +383,14 @@ def _available_models(full: bool = False) -> list[str]:
     claude: the Anthropic aliases. opencode: its aliases (always, listed by opencode
     or not), `standard`, the models added with `--add-model`, and the free models
     (`*-free`) from `opencode models`; ``full`` lists every model it reaches.
+    gemini (agy): the Gemini 4 aliases (`gemini`, `neon`, `carbon`), `standard`,
+    and models added with `--add-model`.
     The current pick is always included.
     """
     if ENGINE == "claude":
         models: list[str] = list(_ANTHROPIC_MODELS)
+    elif ENGINE == "gemini":
+        models = [*_AGY_MODEL_IDS, AGY_STANDARD, *_extra_models()]
     else:
         taken = set(_OPENCODE_MODEL_IDS.values())
         extra = _extra_models()
@@ -366,6 +412,8 @@ def _model_label(model: str) -> str:
     Returns:
         Formatted display label.
     """
+    if ENGINE == "gemini" and model == AGY_STANDARD:
+        return "agy-Standard"
     if model == OPENCODE_STANDARD and ENGINE != "claude":
         return "opencode-Standard"
     return _ANTHROPIC_MODEL_LABELS.get(model, model)
@@ -405,6 +453,12 @@ def _prompt_dir() -> Path:
                 old.unlink()
         except OSError:
             pass
+    for old_dir in base.glob("agy-*"):
+        try:
+            if old_dir.is_dir() and old_dir.stat().st_mtime < cutoff:
+                shutil.rmtree(old_dir, ignore_errors=True)
+        except OSError:
+            pass
     return base
 
 
@@ -420,6 +474,42 @@ def _prompt_file(prompt: str) -> str:
     path = base / f"prompt-{hashlib.sha256(prompt.encode('utf-8')).hexdigest()[:16]}.md"
     path.write_text(prompt, encoding="utf-8")
     return str(path)
+
+
+def _agy_session_dir(prompt: str, workdir: str) -> str:
+    """Build a private per-session directory mounted via ``agy --add-dir``.
+
+    Contains an ephemeral plugin (``.agents/plugins/study/``) that injects the
+    launcher prompt as an always-on rule (``rules/AGENTS.md``) and registers
+    the Tutor Board MCP server (``mcp_config.json``) without touching the user's
+    ``~/.gemini/`` config. If ``<workdir>/CLAUDE.md`` exists, it is also exposed
+    as ``GEMINI.md`` inside the session dir so ``agy`` loads the course SSoT.
+    """
+    import hashlib
+    course_md = Path(workdir) / "CLAUDE.md"
+    mcp_payload = {"mcpServers": {BOARD_MCP_NAME: {"url": _board_mcp_url()}}}
+    key = json.dumps([prompt, str(course_md) if course_md.is_file() else "", mcp_payload],
+                     ensure_ascii=False)
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+    session_dir = _prompt_dir() / f"agy-{digest}"
+    plugin_dir = session_dir / ".agents" / "plugins" / "study"
+    rules_dir = plugin_dir / "rules"
+    rules_dir.mkdir(parents=True, exist_ok=True)
+    (plugin_dir / "plugin.json").write_text(json.dumps({"name": "study"}), encoding="utf-8")
+    (plugin_dir / "mcp_config.json").write_text(
+        json.dumps(mcp_payload, ensure_ascii=False), encoding="utf-8")
+    (rules_dir / "AGENTS.md").write_text(prompt, encoding="utf-8")
+    course_link = session_dir / "GEMINI.md"
+    if course_md.is_file():
+        if course_link.is_symlink() or course_link.exists():
+            course_link.unlink()
+        try:
+            course_link.symlink_to(course_md.resolve())
+        except OSError:
+            shutil.copyfile(course_md, course_link)
+    elif course_link.is_symlink() or course_link.exists():
+        course_link.unlink()
+    return str(session_dir)
 
 
 BOARD_MCP_NAME = "tutor-board"
@@ -461,15 +551,23 @@ INTERACTIVE_OPENCODE_PERMISSION = {"edit": "ask", "bash": "ask", "webfetch": "as
                                    "external_directory": "ask"}
 
 
+# Session-only settings for interactive agy sessions: empty agentMode resets to
+# default mode (asks before file edits and shell commands), even when the user's
+# ~/.gemini/antigravity-cli/settings.json sets auto or accept-edits.
+INTERACTIVE_AGY_SETTINGS = {"agentMode": ""}
+
+
 def _backend_launch(prompt: str, workdir: str) -> list[str]:
     """The command prefix that starts the engine with `prompt` appended.
 
-    claude: `--append-system-prompt`. opencode v2 has none and does not read
-    CLAUDE.md, so the prompt file and the course's CLAUDE.md go in as
-    `instructions`; The TUI has no `-m` flag, so the model and effort go in the
-    config too, unless the pick is `standard`: then opencode's own config decides.
-    `--standalone` is needed because the background service
-    ignores OPENCODE_CONFIG_CONTENT. The config rides in through `env`.
+    claude: `--append-system-prompt`.
+    opencode v2: no `--append-system-prompt` and does not read CLAUDE.md, so the
+    prompt file and the course's CLAUDE.md go in as `instructions`; model and
+    effort go in `OPENCODE_CONFIG_CONTENT` unless the pick is `standard`.
+    gemini (agy): mounts an ephemeral plugin dir via `--add-dir` that injects the
+    prompt (`rules/AGENTS.md`), the course `CLAUDE.md` (as `GEMINI.md`) and the
+    `tutor-board` MCP server (`mcp_config.json`). `--settings` resets `agentMode`
+    to default so interactive sessions ask before edits and commands.
     """
     if ENGINE == "claude":
         # --mcp-config and --settings take several values each, so they stand before
@@ -480,6 +578,22 @@ def _backend_launch(prompt: str, workdir: str) -> list[str]:
                 "--permission-mode", "default",
                 "--model", _select_model(), "--effort", _select_effort(),
                 "--append-system-prompt", prompt]
+    if ENGINE == "gemini":
+        session_dir = _agy_session_dir(prompt, workdir)
+        argv = [
+            "agy",
+            "--settings", json.dumps(INTERACTIVE_AGY_SETTINGS, ensure_ascii=False),
+            "--add-dir", session_dir,
+        ]
+        model = _select_model()
+        if model != AGY_STANDARD:
+            argv += ["--model", _AGY_MODEL_IDS.get(model, model)]
+            if model in _AGY_MODEL_IDS:
+                effort = _select_effort()
+                if model in _GEMINI_ALIASES and effort == "max":
+                    effort = "xhigh"
+                argv += ["--effort", effort]
+        return argv
     instructions = [_prompt_file(prompt)]
     course_md = Path(workdir) / "CLAUDE.md"
     if course_md.is_file():
@@ -622,8 +736,12 @@ def _select_board(bearer: str, board: str) -> None:
 
 
 def _opening_args(message: str) -> list[str]:
-    """The first user message: positional for claude, `--prompt` for opencode."""
-    return [message] if ENGINE == "claude" else ["--prompt", message]
+    """The first user message: positional for claude, `--prompt` for opencode, `-i` for gemini."""
+    if ENGINE == "claude":
+        return [message]
+    if ENGINE == "gemini":
+        return ["-i", message]
+    return ["--prompt", message]
 
 
 def _current_model() -> str:
@@ -644,18 +762,27 @@ def _current_effort() -> str:
 
 
 def _extra_models() -> list[str]:
-    """The `provider/model` ids the user added with `--add-model` (this engine)."""
+    """The model ids the user added with `--add-model` (this engine)."""
     raw = _load_registry().get("extra_models")
-    return [m for m in raw if isinstance(m, str) and _OPENCODE_ID.match(m)] if isinstance(raw, list) else []
+    if not isinstance(raw, list):
+        return []
+    pattern = _AGY_ID if ENGINE == "gemini" else _OPENCODE_ID
+    return [m for m in raw if isinstance(m, str) and pattern.match(m)]
 
 
 def _add_model(model: str) -> str:
-    """Add a `provider/model` id to the short list and pick it."""
-    if not _OPENCODE_ID.match(model):
-        raise ValueError(f"not a provider/model id: {model!r} (see `opencode models`)")
+    """Add a model id to the short list and pick it."""
+    if ENGINE == "gemini":
+        if not _AGY_ID.match(model):
+            raise ValueError(f"not an agy model id: {model!r} (see `agy models`)")
+        builtin: "set[str]" = set(_AGY_MODEL_IDS.values())
+    else:
+        if not _OPENCODE_ID.match(model):
+            raise ValueError(f"not a provider/model id: {model!r} (see `opencode models`)")
+        builtin = set(_OPENCODE_MODEL_IDS.values())
     data = _load_registry()
     extra = [m for m in (data.get("extra_models") or []) if isinstance(m, str)]
-    if model not in extra and model not in _OPENCODE_MODEL_IDS.values():
+    if model not in extra and model not in builtin:
         extra.append(model)
     data["extra_models"] = extra
     data["model"] = model
@@ -802,12 +929,15 @@ def _subagent_rule() -> str:
         return ("Subagenten (Agent-Tool) startest du immer mit ausdrücklichem Modell: "
                 "`model: sonnet`, für einfache Arbeit wie Suchen oder Abschreiben "
                 "`model: haiku`. Nie opus.")
+    if ENGINE == "gemini":
+        return ("Subagenten (invoke_subagent) nimmst du nur für abgegrenzte Teilarbeit wie "
+                "Suchen oder Abschreiben. Sie laufen auf dem Modell der Session.")
     return ("Subagenten (Task-Tool) nimmst du nur für abgegrenzte Teilarbeit wie "
             "Suchen oder Abschreiben. Sie laufen auf dem Modell der Session.")
 
 
 def _board_login_hint() -> str:
-    """What to tell the user when the board's MCP entry is not logged in. Both
+    """What to tell the user when the board's MCP entry is not logged in. All
     engines have it as their own entry, so the sign-in page offers one click."""
     how = ("Ist dein Browser am Board angemeldet, reicht dort ein Klick auf „Allow“; "
            "sonst nimmt die Seite den Link aus dem Teilen-Menü deines Boards.")
@@ -815,14 +945,17 @@ def _board_login_hint() -> str:
         return (f"Das Tutor Board ist nicht angemeldet: tippe /mcp, wähle „{BOARD_MCP_NAME}“ "
                 f"und melde dich an. {how} Bis dahin kann ich dein Profil nicht "
                 "lesen, keinen Tab bauen und nicht auf deine Abgaben warten.")
+    if ENGINE == "gemini":
+        return (f"Das Tutor Board ist eingetragen, aber noch nicht angemeldet: tippe /mcp, "
+                f"wähle {BOARD_MCP_NAME} und melde dich an. {how}")
     return (f"Das Tutor Board ist eingetragen, aber noch nicht angemeldet: tippe /mcps, "
             f"wähle {BOARD_MCP_NAME} und melde dich an. {how}")
 
 
 def _board_engine_rule() -> str:
-    """Engine-specific board rules. Both engines get the login rule. opencode
-    also gets how to wait (Claude Code's Monitor does not exist there); the
-    wait steps themselves come from the server's wait_url."""
+    """Engine-specific board rules. All engines get the login rule. opencode and
+    gemini (agy) also get how to wait (Claude Code's Monitor does not exist there);
+    the wait steps themselves come from the server's wait_url."""
     if ENGINE == "claude":
         # 2026-11-04: the hint sat mid-answer after the status lines; the user
         # missed it and only noticed when no wait was running.
@@ -831,6 +964,17 @@ def _board_engine_rule() -> str:
             "oder bietet er nur seine Anmeldung an (authenticate statt der "
             "Board-Tools), ist die erste Zeile deiner Antwort, vor allem anderen: "
             f"„{_board_login_hint()}“ Danach arbeitest du weiter, soweit es ohne Board geht.\n"
+        )
+    if ENGINE == "gemini":
+        return (
+            f"Die Tutor-Board-Tools gehören dem MCP-Server {BOARD_MCP_NAME}. Fehlen sie "
+            f"oder meldet er eine fehlende Anmeldung, sag dem User: „{_board_login_hint()}“ Bitte "
+            "niemals im Chat um einen Board-Link und baue keinen eigenen Shell-Client; "
+            "die Anmeldung läuft nur über /mcp.\n"
+            "Warten auf den User (Übergabe, Übersicht, „Weiter → QKnn“): ruf wait_url des "
+            "Board-MCP auf und starte die Curl-Schleife mit `renew` aus dessen Anleitung "
+            "als Hintergrund-Shell (`run_command` mit kurzem `WaitMsBeforeAsync`); agy meldet "
+            "sich automatisch, wenn sie endet. Kein Turn endet nach einer Übergabe ohne laufenden Wait.\n"
         )
     return (
         f"Die Tutor-Board-Tools gehören dem MCP-Server {BOARD_MCP_NAME}. Fehlen sie "
@@ -3958,10 +4102,10 @@ def _wochenvorbereitung_main(args) -> int:
 
 
 def _main() -> int:
-    parser = argparse.ArgumentParser(prog="study", description=str(ENTRIES["claude"]["desc"]).replace("Claude", "Claude/opencode"))
+    parser = argparse.ArgumentParser(prog="study", description=str(ENTRIES["claude"]["desc"]).replace("Claude", "Claude/opencode/agy"))
     parser.add_argument("--engine", choices=ENGINES, default=None,
-                        help="agent to run the session in (default: opencode, or claude when only "
-                             "Claude Code is installed; STUDY_ENGINE overrides the default)")
+                        help="agent to run the session in (default: opencode, else claude or gemini (agy) "
+                             "when installed; STUDY_ENGINE overrides the default)")
     parser.add_argument("workspace", nargs="?", default=None,
                         help="workspace folder (default: the registered default course)")
     parser.add_argument("--advertise", action="store_true", help="emit installer metadata JSON")
@@ -4007,13 +4151,14 @@ def _main() -> int:
                              "also toggled in the menu with `m`")
     parser.add_argument("--set-model", metavar="MODEL", dest="set_model", default=None,
                         help="set the model the sessions launch with: opus, sonnet, haiku, fable "
-                             "(studyclaude) / gemini, neon, carbon, haiku, sonnet, opus (openstudy); with opencode also `standard` "
-                             "(opencode's own config) or any provider/model id from `opencode models`; "
+                             "(studyclaude) / gemini, neon, carbon, haiku, sonnet, opus (openstudy) / "
+                             "gemini, neon, carbon (studygemini); with opencode/gemini also `standard` "
+                             "or any provider/model id (opencode) / model id from `agy models` (studygemini); "
                              "also switched in the menu with `o` / `O`")
-    parser.add_argument("--add-model", metavar="PROVIDER/MODEL", dest="add_model", default=None,
-                        help="openstudy: add a model id from `opencode models` to the `o` list and pick it")
-    parser.add_argument("--remove-model", metavar="PROVIDER/MODEL", dest="remove_model", default=None,
-                        help="openstudy: drop a model added with --add-model")
+    parser.add_argument("--add-model", metavar="MODEL", dest="add_model", default=None,
+                        help="openstudy / studygemini: add a model id to the `o` list and pick it")
+    parser.add_argument("--remove-model", metavar="MODEL", dest="remove_model", default=None,
+                        help="openstudy / studygemini: drop a model added with --add-model")
     parser.add_argument("--set-effort", metavar="EFFORT", dest="set_effort", default=None,
                         choices=list(_EFFORTS),
                         help="set the effort the sessions launch with (low | medium | high | xhigh | max); "
@@ -4154,7 +4299,7 @@ def _main() -> int:
         return 0
     if args.add_model or args.remove_model:
         if ENGINE == "claude":
-            print("--add-model / --remove-model are for openstudy (opencode engine).")
+            print("--add-model / --remove-model are for openstudy / studygemini (opencode / gemini engine).")
             return 1
         if args.add_model:
             try:
@@ -4162,7 +4307,7 @@ def _main() -> int:
             except ValueError as exc:
                 print(exc)
                 return 1
-            if _opencode_models() and args.add_model not in _opencode_models():
+            if ENGINE == "opencode" and _opencode_models() and args.add_model not in _opencode_models():
                 print(f"Hinweis: opencode listet {args.add_model} nicht (Provider eingerichtet?).")
             print("Modell:", _model_label(_current_model()))
         else:

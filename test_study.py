@@ -909,10 +909,12 @@ def test_advertise_lists_both_commands(monkeypatch, capsys):
     with pytest.raises(SystemExit):
         _load()
     entries = {e["alias"]: e for e in json.loads(capsys.readouterr().out)}
-    assert set(entries) == {"studyclaude", "openstudy"}
+    assert set(entries) == {"studyclaude", "openstudy", "studygemini"}
     assert entries["studyclaude"]["args"] == ["--engine", "claude"]
     assert entries["openstudy"]["args"] == ["--engine", "opencode"]
+    assert entries["studygemini"]["args"] == ["--engine", "gemini"]
     assert entries["openstudy"]["default_autostart"] and not entries["studyclaude"]["default_autostart"]
+    assert not entries["studygemini"]["default_autostart"]
     assert entries["studyclaude"]["desktop_file"] != entries["openstudy"]["desktop_file"]
 
 
@@ -1171,23 +1173,23 @@ def installer(monkeypatch):
 def test_install_writes_both_commands(installer):
     assert m._do_install_remove(remove=False) == 0
     metas = [meta for _, meta in installer.calls]
-    assert [x.alias for x in metas] == ["studyclaude", "openstudy"]
-    assert [x.args for x in metas] == [["--engine", "claude"], ["--engine", "opencode"]]
+    assert [x.alias for x in metas] == ["studyclaude", "openstudy", "studygemini"]
+    assert [x.args for x in metas] == [["--engine", "claude"], ["--engine", "opencode"], ["--engine", "gemini"]]
 
 
 def test_install_gives_both_commands_the_course_tree_icon(installer, tmp_path):
     m._save_registry({"default": None, "workspaces": []})
     assert m._do_install_remove(remove=False) == 0
-    assert [x.icon for _, x in installer.calls] == [str(tmp_path / "icon.svg")] * 2
+    assert [x.icon for _, x in installer.calls] == [str(tmp_path / "icon.svg")] * 3
 
 
 def test_remove_removes_both_commands(installer):
     assert m._do_install_remove(remove=True) == 0
     assert [(verb, x.alias) for verb, x in installer.calls] == [
-        ("remove", "studyclaude"), ("remove", "openstudy")]
+        ("remove", "studyclaude"), ("remove", "openstudy"), ("remove", "studygemini")]
 
 
-@pytest.mark.parametrize("engine, command", [("claude", "studyclaude"), ("opencode", "openstudy")])
+@pytest.mark.parametrize("engine, command", [("claude", "studyclaude"), ("opencode", "openstudy"), ("gemini", "studygemini")])
 def test_a_workspace_icon_carries_its_engine(installer, tmp_path, monkeypatch, engine, command):
     monkeypatch.setattr(m, "ENGINE", engine)
     ws = _courses(tmp_path, "Mathe 1")[0]
@@ -1224,6 +1226,91 @@ def test_a_missing_registry_is_a_fresh_install_not_an_error(tmp_path, capsys):
     assert not m._registry_path().exists()
     assert m._load_registry()["workspaces"] == []
     assert "nicht lesbar" not in capsys.readouterr().err
+
+
+# --- the gemini engine (agy) ------------------------------------------------------------
+
+def _agy_argv(tmp_path, monkeypatch, with_md=True):
+    monkeypatch.setattr(m, "ENGINE", "gemini")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    ws = _courses(tmp_path, "a")[0]
+    if with_md:
+        (Path(ws) / "CLAUDE.md").write_text("course rules", encoding="utf-8")
+    return ws, m._backend_launch("PROMPT TEXT", ws)
+
+
+def test_gemini_launch_argv(tmp_path, monkeypatch):
+    ws, argv = _agy_argv(tmp_path, monkeypatch)
+    assert argv[0] == "agy"
+    assert "-p" not in argv and "--print" not in argv      # interactive session
+    assert json.loads(argv[argv.index("--settings") + 1]) == {"agentMode": ""}
+    assert argv[argv.index("--model") + 1] == "gemini-4-hydrogen"   # fresh registry
+    assert argv[argv.index("--effort") + 1] == "medium"
+    sess = Path(argv[argv.index("--add-dir") + 1])
+    plugin = sess / ".agents" / "plugins" / "study"
+    assert json.loads((plugin / "plugin.json").read_text())["name"] == "study"
+    assert (plugin / "rules" / "AGENTS.md").read_text() == "PROMPT TEXT"
+    mcp = json.loads((plugin / "mcp_config.json").read_text())
+    assert mcp["mcpServers"][m.BOARD_MCP_NAME]["url"] == m._board_mcp_url()
+    assert (sess / "GEMINI.md").read_text() == "course rules"
+    assert (sess.parent.stat().st_mode & 0o077) == 0
+
+
+def test_gemini_launch_without_course_md_has_no_gemini_md(tmp_path, monkeypatch):
+    _, argv = _agy_argv(tmp_path, monkeypatch, with_md=False)
+    assert not (Path(argv[argv.index("--add-dir") + 1]) / "GEMINI.md").exists()
+
+
+def test_gemini_models_and_effort(tmp_path, monkeypatch):
+    ws, _ = _agy_argv(tmp_path, monkeypatch)
+    def argv():
+        return m._backend_launch("p", ws)
+    m._set_model("neon"); m._set_effort("max")
+    a = argv()
+    assert a[a.index("--model") + 1] == "gemini-4-neon" and a[a.index("--effort") + 1] == "xhigh"
+    m._set_effort("low")
+    assert argv()[argv().index("--effort") + 1] == "low"
+    m._set_model("standard")                                 # agy's own settings decide
+    a = argv()
+    assert "--model" not in a and "--effort" not in a and "--settings" in a
+    m._set_model("gemini-4-carbon")                          # a raw id: model only
+    a = argv()
+    assert a[a.index("--model") + 1] == "gemini-4-carbon" and "--effort" not in a
+    m._set_model("fable")                                    # not offered under gemini
+    assert m._current_model() == m.AGY_DEFAULT_MODEL
+
+
+def test_gemini_opening_message_uses_dash_i(monkeypatch):
+    monkeypatch.setattr(m, "ENGINE", "gemini")
+    assert m._opening_args("hallo") == ["-i", "hallo"]
+
+
+def test_gemini_model_list_and_add_model(tmp_path, monkeypatch):
+    monkeypatch.setattr(m, "ENGINE", "gemini")
+    assert m._available_models() == ["gemini", "neon", "carbon", "standard"]
+    assert m._model_label("standard") == "agy-Standard"
+    assert m._add_model("gemini-4-neon-high") == "gemini-4-neon-high"
+    assert m._available_models()[-1] == "gemini-4-neon-high"
+    assert m._current_model() == "gemini-4-neon-high"
+    assert m._add_model("gemini-4-neon") == "gemini-4-neon"  # a built-in id is not listed twice
+    assert m._extra_models() == ["gemini-4-neon-high"]
+    with pytest.raises(ValueError):
+        m._add_model("nodashes")
+    with pytest.raises(ValueError):
+        m._add_model("not a model")
+
+
+def test_gemini_command_name_and_default_engine(monkeypatch):
+    monkeypatch.setattr(m, "ENGINE", "gemini")
+    assert m._command_name() == "studygemini"
+    monkeypatch.delenv("STUDY_ENGINE", raising=False)
+    monkeypatch.setattr(m, "_has_opencode", lambda: False)
+    monkeypatch.setattr(m.shutil, "which", lambda name: None)
+    monkeypatch.setattr(m, "_has_agy", lambda: True)
+    assert m._initial_engine() == "gemini"
+    monkeypatch.setenv("STUDY_ENGINE", "gemini")
+    monkeypatch.setattr(m, "_has_opencode", lambda: True)
+    assert m._initial_engine() == "gemini"
 
 
 # --- the opencode prompt directory ----------------------------------------------------

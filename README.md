@@ -37,7 +37,8 @@ studyclaude was formerly **lernclaude** (renamed 2026-10-18).
 ## Requirements
 
 - [opencode](https://opencode.ai) on your `PATH` (or in `~/.opencode/bin`) for `openstudy`;
-  optionally [Claude Code](https://claude.com/claude-code) for `studyclaude`
+  optionally [Claude Code](https://claude.com/claude-code) for `studyclaude` and
+  [agy](https://antigravity.google) (Antigravity CLI, signed in) for `studygemini`
 - Python 3.9+, **standard library only** (`requirements.txt` is empty)
 - `konsole` (KDE) for the windowed launch; without it, it runs in your terminal
 
@@ -68,12 +69,21 @@ says what is missing, and the tool still runs by path.
 |---|---|---|
 | `openstudy` | Gemini 4 Hydrogen (`gemini`), Neon (`neon`), Carbon (`carbon`), Haiku, Sonnet, Opus, `opencode-Standard` (whatever your opencode config uses), models you added, every free model, and with `O` every model `opencode models` lists | Gemini 4 Hydrogen, then the last pick |
 | `studyclaude` | Opus / Sonnet / Haiku / Fable | Opus |
+| `studygemini` | Gemini 4 Hydrogen (`gemini`), Neon (`neon`), Carbon (`carbon`), `agy-Standard` (whatever your agy settings use), ids added with `--add-model` (see `agy models`) | Gemini 4 Hydrogen |
 
 `o` cycles through the short list, `O` opens the full one, and `--set-model` takes
 the same names or any `provider/model` id, e.g.
 `openstudy --set-model opencode/<name>-free`. Effort (`e`, `--set-effort`) applies
 to the six named models (the Gemini ones cap `max` at `xhigh`); with any other model
 opencode uses the model's own setting.
+
+`studygemini` runs the session in `agy` (Google Antigravity CLI). Per session it
+mounts a temporary folder with `--add-dir`: a plugin there carries the tutor prompt
+as a rule and the Tutor Board MCP server, and the course's `CLAUDE.md` is linked in
+as `GEMINI.md`. Your own agy config stays untouched. `--settings` resets the agent
+mode to `default`, so the session asks before edits and shell commands (agy's own
+default is auto). Log in to the board with `/mcp`. It is not pre-ticked in the
+installer; `--install` still adds the `studygemini` alias.
 
 The six named models are always in the list, even when opencode does not list them
 (a provider you have not set up, e.g. `google`). Picking one then fails at launch, so
