@@ -11,7 +11,7 @@ Type=oneshot
 EnvironmentFile=@ENGINE_ENV_FILE@
 ExecStart=/usr/bin/flock -n @LOCK_FILE@ @PYTHON@ @STUDY_DIR@/main.py --engine claude --wochenvorbereitung morgen
 # The feedkit steps of the registry key `schritte` (sum of their timeouts and kill graces, 9820 s with the
-# steps of 2026-11-29) run first. The model runs then share WV_MORGEN_RUN_BUDGET_S (3600 s, main.py): each run's
+# steps of 2026-11-29) run first. The model runs then share WV_RUN_BUDGET_S["morgen"] (3600 s, main.py): each run's
 # timeout is cut to what is left, and a run with nothing left is not started and counts as failed. So the
 # unit ends by itself and reports the failure before this timeout; the rest is spare.
 TimeoutStartSec=14400

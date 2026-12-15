@@ -1371,9 +1371,19 @@ def test_games_only_run_needs_no_board_and_writes_once(env, monkeypatch):
     assert "morgen" not in wv.read_state(path).get("phasen", [])                       # phase stays open
     assert m._main() == 1 and len(empty) == 2                                          # so the next run tries again
     # the morning run's total time budget is used up: no engine run starts, and the run fails by itself
-    monkeypatch.setattr(m, "WV_MORGEN_RUN_BUDGET_S", 0)
+    monkeypatch.setattr(m, "WV_RUN_BUDGET_S", {**m.WV_RUN_BUDGET_S, "morgen": 0})
     monkeypatch.setattr(m, "_wv_run_engine", lambda *a: pytest.fail("no time left: no engine run"))
     assert m._main() == 1
+
+
+def test_every_phase_has_a_run_budget_below_the_unit_timeout():
+    import re
+    assert set(m.WV_RUN_BUDGET_S) == {"morgen", "woche", "abend", "beginn"}
+    for phase, budget in m.WV_RUN_BUDGET_S.items():
+        unit = (HERE / "templates" / "systemd" / f"study-wochenvorbereitung-{phase}.service").read_text(encoding="utf-8")
+        limit = int(re.search(r"^TimeoutStartSec=(\d+)", unit, re.M).group(1))
+        fixed = 9820 if phase == "morgen" else 0          # the feedkit steps of the morning run
+        assert fixed + budget < limit, phase
 
 
 def test_time_left_cuts_a_timeout_to_the_deadline(monkeypatch):

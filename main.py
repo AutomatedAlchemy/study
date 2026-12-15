@@ -3765,7 +3765,10 @@ def _wv_run_engine(argv: list, env: dict, cwd: str, timeout: int) -> str:
     return done.stdout if done.returncode == 0 else ""
 
 
-WV_MORGEN_RUN_BUDGET_S = 3600   # all model runs of the morning run together; see the morgen service unit
+# All model runs of one run together, per phase; see the service units (TimeoutStartSec 14400). `morgen` runs
+# its feedkit steps first (9820 s at most), so it gets less. The others have no fixed step before the runs
+# and leave 1200 s for the bearer fetches, the week publication and the failure notice.
+WV_RUN_BUDGET_S = {"morgen": 3600, "woche": 13200, "abend": 13200, "beginn": 13200}
 
 
 def _wv_time_left(deadline: "float | None", want: int) -> int:
@@ -4070,7 +4073,7 @@ def _wochenvorbereitung_main(args) -> int:
     prompt = _wv_prompt()
     for note in source.notes:
         _wv_log(f"{phase}: {note}")
-    deadline = time.monotonic() + WV_MORGEN_RUN_BUDGET_S if phase == "morgen" else None
+    deadline = time.monotonic() + WV_RUN_BUDGET_S[phase]
     for board, group in groups.items():
         ids = [p.appt.id for p in group]
         timeout = _wv_time_left(deadline, wv.group_timeout(cfg.timeout_s, len(group)))
