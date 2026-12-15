@@ -481,6 +481,16 @@ def test_unattended_run_under_opencode_is_refused(env, how, dry, capsys, monkeyp
     assert snapshot(env) == before
 
 
+def test_unattended_refusal_names_the_active_engine(monkeypatch):
+    monkeypatch.setattr(m, "ENGINE", "gemini")
+    text = m._unattended_refusal()
+    assert "aktive Engine: gemini" in text and "nur unter claude" in text and "--auto" not in text
+    with pytest.raises(RuntimeError, match="aktive Engine: gemini"):
+        m._backend_headless("PROMPT", "/w", None, "MSG", model="sonnet")
+    monkeypatch.setattr(m, "ENGINE", "opencode")
+    assert "--auto" in m._unattended_refusal()
+
+
 def test_real_run_is_guarded(env, capsys, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["study", "--engine", "claude", "--wochenvorbereitung", "woche"])
     (env / "board.env").unlink()

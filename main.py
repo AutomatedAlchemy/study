@@ -656,6 +656,14 @@ UNATTENDED_OPENCODE_REFUSED = (
     "Aufsicht. Abhilfe: `--set-wochenvorbereitung engine claude` oder `--engine claude`.")
 
 
+def _unattended_refusal() -> str:
+    """The refusal text for the active engine (not claude)."""
+    if ENGINE == "opencode":
+        return UNATTENDED_OPENCODE_REFUSED
+    return (f"Die Wochenvorbereitung läuft nur unter claude; aktive Engine: {ENGINE}. "
+            "Abhilfe: `--set-wochenvorbereitung engine claude` oder `--engine claude`.")
+
+
 # --restricted (Claude Code --help): ignores the user, project and local settings files,
 # so no allow rule from them reaches the run, and confines Read, Glob and Grep to the
 # working directory and the --add-dir directories (material root, courses, cache dir).
@@ -677,11 +685,11 @@ def _backend_headless(prompt: str, workdir: str, bearer: "str | None", message: 
     file shows as a placeholder. `bearer` None is a run that writes feed cards only: it
     gets no board server and no board tool.
 
-    opencode is refused (`UNATTENDED_OPENCODE_REFUSED`): its `--auto` approves every
+    Any other engine is refused (`_unattended_refusal`). For opencode: its `--auto` approves every
     tool not denied, and there is no way to load only the MCP servers the run needs.
     """
     if ENGINE != "claude":
-        raise RuntimeError(UNATTENDED_OPENCODE_REFUSED)
+        raise RuntimeError(_unattended_refusal())
     model = model or _select_model()
     effort_args = ["--effort", effort] if effort else []
     if bearer is None:
@@ -3989,7 +3997,7 @@ def _wochenvorbereitung_main(args) -> int:
     if not args.engine and cfg.engine:
         _set_engine(cfg.engine)
     if ENGINE != "claude":
-        print(f"Wochenvorbereitung: {UNATTENDED_OPENCODE_REFUSED}", file=sys.stderr)
+        print(f"Wochenvorbereitung: {_unattended_refusal()}", file=sys.stderr)
         return 2
     now = _wv_now()
     steps_failed = 0
