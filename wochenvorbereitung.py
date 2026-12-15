@@ -61,7 +61,6 @@ class Config:
     exceptions: list = field(default_factory=list)
     engine: "str | None" = None
     model: "str | None" = None
-    effort: "str | None" = None     # set by the weekly budget guard only; None = claude's default
     link_var: str = "BOARD_LINK"
     budget_usd: "float | None" = None               # None: no cost cap (subscription); timeout_s still ends a run
     timeout_s: int = 900                            # per appointment: a board run with n appointments gets n times this (group_timeout)
@@ -115,7 +114,7 @@ def parse_steps(raw) -> list:
             raise ConfigError(f"`schritte[{i}]`: name und befehl (Liste von Strings) nötig.")
         if isinstance(t, bool) or not isinstance(t, int) or t <= 0:
             raise ConfigError(f"`schritte[{i}]`: timeout_s muss eine ganze Zahl über 0 sein.")
-        out.append(Step(name, list(cmd), t, _flag(st.get("zaehlt", False))))
+        out.append(Step(name, list(cmd), t, st.get("zaehlt") not in (None, "") and _flag(st["zaehlt"])))
     return out
 
 

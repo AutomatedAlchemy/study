@@ -1448,7 +1448,7 @@ def _migrate_legacy(data: dict, sources: "dict | None" = None) -> dict:
     for key in _ENGINE_KEYS:
         if key in old:
             engines.setdefault("opencode", {}).setdefault(key, old[key])
-    if not _registry_path().exists() and not old:
+    if not _registry_path().exists() and not old and not shared.get("workspaces"):
         # A registry created now starts on Gemini; an existing one keeps `standard`.
         engines.setdefault("opencode", {}).setdefault("model", OPENCODE_DEFAULT_MODEL)
     data["workspaces"] = courses
@@ -3873,7 +3873,7 @@ def _wv_muster_cards(cfg: "wv.Config", now: datetime, feed: str, dry_run: bool,
         patterns = wv.active_patterns(course)
         message = wv.muster_message(course, since, list(state.get("abgedeckt") or []))
         argv, env = _backend_headless(wv.MUSTER_PROMPT, course, None, message, model=cfg.model,
-                                      effort=cfg.effort, budget=cfg.budget_usd, persist=not dry_run, add_dirs=[course])
+                                      budget=cfg.budget_usd, persist=not dry_run, add_dirs=[course])
         if dry_run:
             print(f"\n=== Fehlermuster-Karten {kurs}: Belege ab {since:%Y-%m-%d %H:%M}, "
                   f"{len(patterns)} Muster ===\n--- Auftrag ---\n{message}")
@@ -3978,7 +3978,7 @@ def _wochenvorbereitung_main(args) -> int:
             message = wv.build_task_message(group, now, cfg, _course_dossier, feed)
             argv, env = _backend_headless(
                 prompt, str(cfg.material_root), "<bearer>" if board in board_groups else None, message,
-                model=cfg.model, effort=cfg.effort, budget=cfg.budget_usd, persist=False, add_dirs=_wv_add_dirs(cfg, group, source))
+                model=cfg.model, budget=cfg.budget_usd, persist=False, add_dirs=_wv_add_dirs(cfg, group, source))
             print(f"\n=== Board {board}: {len(group)} Termin(e) ===")
             print("--- Prompt ---\n" + prompt)
             print("--- Auftrag ---\n" + message)
@@ -4029,7 +4029,7 @@ def _wochenvorbereitung_main(args) -> int:
             p.notes = _wv_note_refs(cfg, p, render=True)
         message = wv.build_task_message(group, now, cfg, _course_dossier, feed)
         argv, env = _backend_headless(
-            prompt, str(cfg.material_root), bearer, message, model=cfg.model, effort=cfg.effort, budget=cfg.budget_usd,
+            prompt, str(cfg.material_root), bearer, message, model=cfg.model, budget=cfg.budget_usd,
             add_dirs=_wv_add_dirs(cfg, group, source))
         try:
             out = _wv_run_engine(argv, env, str(cfg.material_root), timeout)

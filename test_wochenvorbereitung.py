@@ -1516,6 +1516,12 @@ def test_dry_run_shows_fehlermuster_cards_writes_nothing_and_skips_them_with_ter
     assert "Fehlermuster-Karten" not in capsys.readouterr().out and snapshot(env) == before
 
 
+def test_a_null_or_empty_zaehlt_is_not_counted():
+    base = {"name": "x", "befehl": ["a"], "timeout_s": 5}
+    steps = wv.parse_steps([{**base, "zaehlt": None}, {**base, "zaehlt": ""}, {**base, "zaehlt": "ja"}])
+    assert [s.zaehlt for s in steps] == [False, False, True]
+
+
 def test_steps_parse_argv_and_setter(tmp_path):
     steps = [{"name": "prep", "befehl": ["~/py", "-I", "job.py", "--date", "{datum}"], "timeout_s": 2700, "zaehlt": True},
              {"name": "spiele", "befehl": ["~/py", "fill.py"], "timeout_s": 900}]

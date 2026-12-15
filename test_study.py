@@ -945,6 +945,12 @@ def test_only_a_new_registry_starts_on_gemini(monkeypatch):
     assert m._current_model() == m.OPENCODE_STANDARD          # an existing one keeps the user's opencode config
 
 
+def test_a_fresh_registry_with_a_shared_course_list_does_not_start_on_gemini(tmp_path):
+    shared = _write(tmp_path / "courses.json", {"workspaces": ["/c"]})
+    m._migrate_legacy({}, {"courses": shared})
+    assert "opencode" not in json.loads(m._registry_path().read_text()).get("engines", {})
+
+
 def test_opencode_gets_the_course_claude_md_as_instructions(tmp_path, monkeypatch):
     monkeypatch.setattr(m, "ENGINE", "opencode")
     ws = _courses(tmp_path, "a")[0]
