@@ -1360,6 +1360,18 @@ def test_games_only_run_needs_no_board_and_writes_once(env, monkeypatch):
     assert m._main() == 1 and "spiele" not in wv.read_state(path)
     assert "morgen" not in wv.read_state(path).get("phasen", [])                       # phase stays open
     assert m._main() == 1 and len(empty) == 2                                          # so the next run tries again
+    # the morning run's total time budget is used up: no engine run starts, and the run fails by itself
+    monkeypatch.setattr(m, "WV_MORGEN_RUN_BUDGET_S", 0)
+    monkeypatch.setattr(m, "_wv_run_engine", lambda *a: pytest.fail("no time left: no engine run"))
+    assert m._main() == 1
+
+
+def test_time_left_cuts_a_timeout_to_the_deadline(monkeypatch):
+    monkeypatch.setattr(m.time, "monotonic", lambda: 1000.0)
+    assert m._wv_time_left(None, 900) == 900                  # no deadline: unchanged
+    assert m._wv_time_left(1500.0, 900) == 500                # 500 s left: cut
+    assert m._wv_time_left(5000.0, 900) == 900                # plenty left: unchanged
+    assert m._wv_time_left(1000.0, 900) == 0 and m._wv_time_left(900.0, 900) == 0
 
 
 # --- Fehlermuster cards (`morgen`, switch `muster`) ----------------------------

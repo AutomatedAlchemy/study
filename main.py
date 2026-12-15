@@ -3755,6 +3755,17 @@ def _wv_run_engine(argv: list, env: dict, cwd: str, timeout: int) -> str:
     return done.stdout if done.returncode == 0 else ""
 
 
+WV_MORGEN_RUN_BUDGET_S = 3600   # all model runs of the morning run together; see the morgen service unit
+
+
+def _wv_time_left(deadline: "float | None", want: int) -> int:
+    """`want` cut to the time left before `deadline` (a time.monotonic() value; None = no limit).
+    0 means the budget is used up."""
+    if deadline is None:
+        return want
+    return max(0, min(want, int(deadline - time.monotonic())))
+
+
 def _wv_preview_path(cfg: "wv.Config", year: int, week: int) -> Path:
     return cfg.cache_dir / f"wochenvorschau-kw{week:02d}-{year}.png"
 
@@ -3880,7 +3891,8 @@ def _wv_muster_courses() -> list:
     return [c for c in _load_registry().get("workspaces", []) if (Path(c) / "fehlermuster.md").is_file()]
 
 
-def _wv_muster_cards(cfg: "wv.Config", now: datetime, feed: str, dry_run: bool) -> int:
+def _wv_muster_cards(cfg: "wv.Config", now: datetime, feed: str, dry_run: bool,
+                     deadline: "float | None" = None) -> int:
     """The morning run's Fehlermuster cards: for every course whose fehlermuster.md changed since the
     last run, one read-only model run writes up to MUSTER_CARDS_MAX cards on the new Belege. The state
     per course (`<state_dir>/muster/<Kurs>.json`) keeps the run time and the Belege covered. Returns the
@@ -3909,7 +3921,12 @@ def _wv_muster_cards(cfg: "wv.Config", now: datetime, feed: str, dry_run: bool) 
             print(f"\n=== Fehlermuster-Karten {kurs}: Belege ab {since:%Y-%m-%d %H:%M}, "
                   f"{len(patterns)} Muster ===\n--- Auftrag ---\n{message}")
             continue
-        out = _wv_run_engine(argv, env, course, cfg.timeout_s)
+        timeout = _wv_time_left(deadline, cfg.timeout_s)
+        if not timeout:
+            _wv_log(f"muster {kurs}: Zeitbudget des Laufs aufgebraucht, nicht gestartet")
+            failed += 1
+            continue
+        out = _wv_run_engine(argv, env, course, timeout)
         result = wv.extract_result(ENGINE, out) if out else None
         if not isinstance(result, dict) or not isinstance(result.get("karten"), list):
             _wv_log(f"muster {kurs}: Lauf ohne gültiges Ergebnis, nichts geschrieben")
@@ -4043,8 +4060,14 @@ def _wochenvorbereitung_main(args) -> int:
     prompt = _wv_prompt()
     for note in source.notes:
         _wv_log(f"{phase}: {note}")
+    deadline = time.monotonic() + WV_MORGEN_RUN_BUDGET_S if phase == "morgen" else None
     for board, group in groups.items():
         ids = [p.appt.id for p in group]
+        timeout = _wv_time_left(deadline, wv.group_timeout(cfg.timeout_s, len(group)))
+        if not timeout:
+            _wv_log(f"{phase} {board}: Zeitbudget des Laufs aufgebraucht, nicht gestartet")
+            failed += 1
+            continue
         try:
             bearer = None                        # a group that only writes feed games needs no board
             if board in board_groups:
@@ -4063,7 +4086,7 @@ def _wochenvorbereitung_main(args) -> int:
             prompt, str(cfg.material_root), bearer, message, model=cfg.model, effort=cfg.effort, budget=cfg.budget_usd,
             add_dirs=_wv_add_dirs(cfg, group, source))
         try:
-            out = _wv_run_engine(argv, env, str(cfg.material_root), wv.group_timeout(cfg.timeout_s, len(group)))
+            out = _wv_run_engine(argv, env, str(cfg.material_root), timeout)
         finally:
             _headless_cleanup(argv)
         result = wv.extract_result(ENGINE, out) if out else None
@@ -4092,7 +4115,7 @@ def _wochenvorbereitung_main(args) -> int:
         wv.write_state(wv.state_path(cfg.state_dir, p.appt), st)
         states[p.appt.id] = st
     if phase == "morgen" and cfg.muster and feed and not args.termin:
-        failed += _wv_muster_cards(cfg, now, feed, dry_run=False)
+        failed += _wv_muster_cards(cfg, now, feed, dry_run=False, deadline=deadline)
     if phase == "woche" and not failed:
         _wv_publish_week(cfg, year, week, appts, states, now, feed)
     _wv_log(f"{phase}: {len(groups)} Lauf/Läufe, {failed} gescheitert")
