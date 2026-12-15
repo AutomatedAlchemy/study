@@ -820,14 +820,6 @@ def test_menu_countdown_survives_a_window_resize(monkeypatch, tmp_path):
     assert m._menu_loop(screen, data) == ("begleiter", None)
 
 
-def test_restore_guard_pick_brings_back_the_held_choice_and_drops_the_key():
-    data = {"model": "sonnet", "effort": "medium",
-            "usage_guard_restore": {"model": "opus", "effort": ""}}
-    m._restore_guard_pick(data)
-    assert (data["model"], data["effort"]) == ("opus", "medium")
-    assert "usage_guard_restore" not in data
-
-
 def test_menu_shows_the_default_for_a_model_the_engine_does_not_know(monkeypatch, tmp_path):
     import collections
     monkeypatch.setattr(curses, "curs_set", lambda _: None)

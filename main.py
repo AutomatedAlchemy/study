@@ -3239,13 +3239,6 @@ def _menu_rows(workspaces: list, saved: list = ()) -> list:
     return modes + workspaces + [_ADD_SENTINEL]
 
 
-def _restore_guard_pick(data: dict) -> None:
-    """One-time: a registry left by the removed usage guard gets its held model/effort back."""
-    held = data.pop("usage_guard_restore", None)
-    if isinstance(held, dict):
-        data.update({k: v for k, v in held.items() if k in ("model", "effort") and isinstance(v, str) and v})
-
-
 def _menu_loop(stdscr, data: dict):
     import curses
     curses.curs_set(0)
@@ -3510,8 +3503,6 @@ def run_menu() -> int:
             return 1
 
     data = _ensure_default(_load_registry())
-    _restore_guard_pick(data)
-    _save_registry(data)
     import curses
     action, ws = curses.wrapper(_menu_loop, data)
     _save_registry(data)  # persist any default change made with 'd'
