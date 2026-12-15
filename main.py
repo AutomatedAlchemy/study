@@ -352,7 +352,7 @@ def _default_model() -> str:
         return DEFAULT_MODEL
     if ENGINE == "gemini":
         return AGY_DEFAULT_MODEL
-    return OPENCODE_DEFAULT_MODEL
+    return OPENCODE_STANDARD   # OPENCODE_DEFAULT_MODEL is written only into a new registry (_migrate_legacy)
 
 
 def _known_model(model: str) -> bool:
@@ -1444,6 +1444,9 @@ def _migrate_legacy(data: dict, sources: "dict | None" = None) -> dict:
     for key in _ENGINE_KEYS:
         if key in old:
             engines.setdefault("opencode", {}).setdefault(key, old[key])
+    if not _registry_path().exists() and not old:
+        # A registry created now starts on Gemini; an existing one keeps `standard`.
+        engines.setdefault("opencode", {}).setdefault("model", OPENCODE_DEFAULT_MODEL)
     data["workspaces"] = courses
     data["migrated"] = True
     _atomic_write(_registry_path(), data)

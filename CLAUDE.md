@@ -27,8 +27,10 @@ picks opencode, claude only on a host with Claude Code and no opencode; only the
 openstudy entry has `default_autostart`. The README leads with openstudy. Models per
 engine: claude takes the Anthropic aliases; opencode also takes `standard`
 (`OPENCODE_STANDARD`: the launch sets no model, so the user's opencode config
-decides) and any `provider/model` id. A fresh opencode registry picks `gemini`
-(`OPENCODE_DEFAULT_MODEL`); the last pick then sticks. `_available_models` always
+decides) and any `provider/model` id. Only a registry created fresh gets `gemini`
+(`OPENCODE_DEFAULT_MODEL`, written by `_migrate_legacy`); the last pick then sticks. An
+existing registry with no stored `model`, or one this build does not know (`fable`),
+falls back to `standard` (`_default_model`). `_available_models` always
 lists the aliases (`_OPENCODE_MODEL_IDS`: `gemini`/`neon`/`carbon` = Gemini 4
 Hydrogen/Neon/Carbon, `haiku`, `sonnet`, `opus`; no `fable`), whether or not opencode
 lists them, then `standard`, the ids added with `--add-model` (`extra_models`, per

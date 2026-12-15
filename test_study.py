@@ -946,7 +946,7 @@ def test_opencode_takes_an_alias_or_any_provider_model_id(tmp_path, monkeypatch)
     assert _oc_model(ws) == {"providerID": "google", "model": "gemini-4-hydrogen", "variant": "xhigh"}
     m._set_effort("medium")
     m._set_model("fable")                                     # fable is not offered under opencode
-    assert m._current_model() == m.OPENCODE_DEFAULT_MODEL
+    assert m._current_model() == m.OPENCODE_STANDARD
     m._set_model("standard")
     assert m._current_model() == m.OPENCODE_STANDARD and _oc_model(ws) is None
     m._set_model("opencode/some-model-free")                 # no effort variant for foreign ids
@@ -954,7 +954,7 @@ def test_opencode_takes_an_alias_or_any_provider_model_id(tmp_path, monkeypatch)
     m._set_model("lmstudio/qwen/qwen3-8b")                   # the model part may hold a slash
     assert _oc_model(ws) == {"providerID": "lmstudio", "model": "qwen/qwen3-8b"}
     m._set_model("not a model")
-    assert m._current_model() == m.OPENCODE_DEFAULT_MODEL
+    assert m._current_model() == m.OPENCODE_STANDARD
 
 
 def test_opencode_model_lists(monkeypatch):
@@ -992,7 +992,16 @@ def test_add_and_remove_a_model(monkeypatch):
     assert m._extra_models() == ["openai/gpt-5"]
     assert m._remove_model("openai/gpt-5") and not m._remove_model("openai/gpt-5")
     assert "openai/gpt-5" not in m._available_models()
-    assert m._current_model() == m.OPENCODE_DEFAULT_MODEL
+    assert m._current_model() == m.OPENCODE_STANDARD
+
+
+def test_only_a_new_registry_starts_on_gemini(monkeypatch):
+    monkeypatch.setattr(m, "ENGINE", "opencode")
+    assert m._current_model() == m.OPENCODE_DEFAULT_MODEL     # no registry yet
+    on_disk = json.loads(m._registry_path().read_text(encoding="utf-8"))
+    assert on_disk["engines"]["opencode"]["model"] == "gemini"
+    m._registry_path().write_text(json.dumps({"workspaces": [], "migrated": True}), encoding="utf-8")
+    assert m._current_model() == m.OPENCODE_STANDARD          # an existing one keeps the user's opencode config
 
 
 def test_opencode_gets_the_course_claude_md_as_instructions(tmp_path, monkeypatch):

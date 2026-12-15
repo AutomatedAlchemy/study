@@ -67,7 +67,7 @@ says what is missing, and the tool still runs by path.
 
 | Engine | Choices | Default |
 |---|---|---|
-| `openstudy` | Gemini 4 Hydrogen (`gemini`), Neon (`neon`), Carbon (`carbon`), Haiku, Sonnet, Opus, `opencode-Standard` (whatever your opencode config uses), models you added, every free model, and with `O` every model `opencode models` lists | Gemini 4 Hydrogen, then the last pick |
+| `openstudy` | Gemini 4 Hydrogen (`gemini`), Neon (`neon`), Carbon (`carbon`), Haiku, Sonnet, Opus, `opencode-Standard` (whatever your opencode config uses), models you added, every free model, and with `O` every model `opencode models` lists | Gemini 4 Hydrogen on a new registry, `opencode-Standard` on an existing one without a pick; then the last pick |
 | `studyclaude` | Opus / Sonnet / Haiku / Fable | Opus |
 | `studygemini` | Gemini 4 Hydrogen (`gemini`), Neon (`neon`), Carbon (`carbon`), `agy-Standard` (whatever your agy settings use), ids added with `--add-model` (see `agy models`) | Gemini 4 Hydrogen |
 
@@ -88,8 +88,9 @@ installer; `--install` still adds the `studygemini` alias.
 The six named models are always in the list, even when opencode does not list them
 (a provider you have not set up, e.g. `google`). Picking one then fails at launch, so
 configure the provider first (`opencode auth login`, or the provider's API key).
-The pick is saved per engine and reused at the next start; only a fresh registry
-starts on Gemini 4 Hydrogen.
+The pick is saved per engine and reused at the next start; only a registry created
+fresh starts on Gemini 4 Hydrogen. An existing registry with no pick, or with one this build
+does not know (for example `fable`), uses `opencode-Standard`, your own opencode config.
 
 **Adding a model that is missing:**
 
