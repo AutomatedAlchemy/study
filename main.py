@@ -4310,7 +4310,8 @@ def _main() -> int:
             except ValueError as exc:
                 print(exc)
                 return 1
-            if ENGINE == "opencode" and _opencode_models() and args.add_model not in _opencode_models():
+            listed = _opencode_models() if ENGINE == "opencode" else []
+            if listed and args.add_model not in listed:
                 print(f"Hinweis: opencode listet {args.add_model} nicht (Provider eingerichtet?).")
             print("Modell:", _model_label(_current_model()))
         else:

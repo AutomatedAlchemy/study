@@ -995,6 +995,15 @@ def test_add_and_remove_a_model(monkeypatch):
     assert m._current_model() == m.OPENCODE_STANDARD
 
 
+def test_add_model_asks_opencode_for_its_list_once(monkeypatch, capsys):
+    calls = []
+    monkeypatch.setattr(m, "_opencode_models", lambda: calls.append(1) or ["openai/gpt-5"])
+    monkeypatch.setattr(sys, "argv", ["study", "--engine", "opencode", "--add-model", "openai/other"])
+    assert m.main() == 0
+    assert len(calls) == 1
+    assert "listet openai/other nicht" in capsys.readouterr().out
+
+
 def test_only_a_new_registry_starts_on_gemini(monkeypatch):
     monkeypatch.setattr(m, "ENGINE", "opencode")
     assert m._current_model() == m.OPENCODE_DEFAULT_MODEL     # no registry yet
