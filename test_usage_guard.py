@@ -33,6 +33,29 @@ def test_peak_falls_back_to_the_window_fields():
     assert ug.peak_percent({}) is None
 
 
+def test_weekly_percent_reads_the_weekly_all_limit():
+    usage = {"limits": [{"kind": "session", "percent": 12},
+                        {"kind": "weekly_all", "percent": 91},
+                        {"kind": "weekly_scoped", "percent": 100}]}
+    assert ug.weekly_percent(usage) == 91
+
+
+def test_weekly_percent_falls_back_to_seven_day():
+    assert ug.weekly_percent({"five_hour": {"utilization": 30.0}, "seven_day": {"utilization": 88.5}}) == 88.5
+    # a limits list without weekly_all does not hide the seven_day field
+    usage = {"limits": [{"kind": "session", "percent": 12}], "seven_day": {"utilization": 40}}
+    assert ug.weekly_percent(usage) == 40.0
+
+
+def test_weekly_percent_ignores_other_limits_and_missing_fields():
+    assert ug.weekly_percent({"limits": [{"kind": "session", "percent": 12},
+                                         {"kind": "weekly_scoped", "percent": 100}]}) is None
+    assert ug.weekly_percent({"limits": [{"kind": "weekly_all"}, "junk"]}) is None
+    assert ug.weekly_percent({"seven_day": {}, "five_hour": {"utilization": 30}}) is None
+    assert ug.weekly_percent({"seven_day": None}) is None
+    assert ug.weekly_percent({}) is None
+
+
 def test_a_valid_token_is_used_without_a_refresh(tmp_path, monkeypatch):
     _creds(tmp_path, monkeypatch, accessToken="a1", refreshToken="r1", expiresAt=10_000_000)
     monkeypatch.setattr(ug, "_post_json", lambda *a: (_ for _ in ()).throw(AssertionError("refresh")))
