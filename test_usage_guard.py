@@ -105,6 +105,23 @@ def test_write_credentials_works_without_fchmod_and_cleans_up_on_failure(tmp_pat
     assert json.loads(target.read_text()) == {"a": 1} and not list(tmp_path.glob(".credentials.*.tmp"))
 
 
+def test_unreadable_file_at_write_back_warns_but_a_rotation_by_others_does_not(tmp_path, monkeypatch, capsys):
+    path = _creds(tmp_path, monkeypatch, accessToken="old", refreshToken="r1", expiresAt=500)
+
+    def post(url, payload):
+        path.write_text("{not json")                           # half-written at this moment
+        return {"access_token": "new", "refresh_token": "r2", "expires_in": 3600}
+
+    monkeypatch.setattr(ug, "_post_json", post)
+    assert ug.access_token(now_ms=1_000) == "new"
+    err = capsys.readouterr().err
+    assert str(path) in err and "login" in err and "cannot be read" in err
+    assert path.read_text() == "{not json"
+    other = _creds(tmp_path, monkeypatch, accessToken="old", refreshToken="r1", expiresAt=500)
+    assert ug._save_refreshed(other, "r0", {"accessToken": "x"}) is False   # rotated by another process
+    assert capsys.readouterr().err == ""
+
+
 def test_writable_checks_file_and_directory(tmp_path):
     f = tmp_path / ".credentials.json"
     f.write_text("{}")

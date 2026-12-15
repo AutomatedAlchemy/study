@@ -107,13 +107,14 @@ def _read_oauth(path: Path) -> "tuple[dict, dict] | None":
     return (data, oauth) if isinstance(data, dict) and isinstance(oauth, dict) else None
 
 
-def _save_refreshed(path: Path, sent_refresh: str, fields: dict) -> bool:
+def _save_refreshed(path: Path, sent_refresh: str, fields: dict) -> "bool | None":
     """Write the new token fields into the file as it is now. False, and nothing
     written, when the file changed its refresh token since `sent_refresh` was read:
-    then another process refreshed, and its token is the one to keep."""
+    then another process refreshed, and its token is the one to keep. None, and
+    nothing written, when the file cannot be read: the new token is lost."""
     current = _read_oauth(path)
     if current is None:
-        return False
+        return None
     data, oauth = current
     if oauth.get("refreshToken") != sent_refresh:
         return False
@@ -179,12 +180,19 @@ def _refresh_locked(path: Path, now_ms: int) -> "str | None":
     if fresh.get("expires_in"):
         fields["expiresAt"] = now_ms + int(fresh["expires_in"]) * 1000
     try:
-        _save_refreshed(path, refresh, fields)
+        saved = _save_refreshed(path, refresh, fields)
     except OSError as err:
-        print(f"warning: could not save the refreshed Claude login to {path} ({err}). "
-              "The stored refresh token is probably out of date, so Claude Code may need "
-              "a fresh login (`claude` then `/login`).", file=sys.stderr)
+        _warn_not_saved(path, str(err))
+    else:
+        if saved is None:
+            _warn_not_saved(path, "the file cannot be read")
     return token
+
+
+def _warn_not_saved(path: Path, why: str) -> None:
+    print(f"warning: could not save the refreshed Claude login to {path} ({why}). "
+          "The stored refresh token is probably out of date, so Claude Code may need "
+          "a fresh login (`claude` then `/login`).", file=sys.stderr)
 
 
 def peak_percent(usage: dict) -> "float | None":
