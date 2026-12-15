@@ -902,6 +902,20 @@ def test_hand_picked_effort_drops_the_restore_note(monkeypatch, tmp_path):
     assert m._GUARD_RESTORE_KEY not in data and data["effort"] == "high"
 
 
+def test_menu_shows_the_default_for_a_model_the_engine_does_not_know(monkeypatch, tmp_path):
+    import collections
+    monkeypatch.setattr(curses, "curs_set", lambda _: None)
+    monkeypatch.setattr(m, "_init_colors", lambda: collections.defaultdict(int))
+    monkeypatch.setattr(m, "_available_models", lambda: ["standard"])
+    monkeypatch.setattr(m, "_exam_banner_lines", lambda: [])
+    monkeypatch.setattr(m, "ENGINE", "opencode")
+    data = {"workspaces": [str(tmp_path)], "default": m._BEGLEITER_SENTINEL, "model": "fable"}
+    screen = MockCursesScreen([ord("q")])
+    m._menu_loop(screen, data)
+    shown = " ".join(str(r[2]) for r in screen.rendered_lines)
+    assert m._model_label(m._default_model()) in shown and "Fable" not in shown
+
+
 # --- one tool, two engines -------------------------------------------------------
 
 def test_advertise_lists_both_commands(monkeypatch, capsys):

@@ -3302,7 +3302,9 @@ def _menu_loop(stdscr, data: dict, usage_halt: "float | None" = None):
     medium = str(data.get("medium") or "xournalpp")
     if medium not in _MEDIA:
         medium = "xournalpp"
-    model = str(data.get("model") or _default_model())
+    model = str(data.get("model") or "").strip()
+    if not _known_model(model):    # as _current_model(): an old registry may name a model this build does not know
+        model = _default_model()
     effort = str(data.get("effort") or DEFAULT_EFFORT).lower()
     if effort not in _EFFORTS:
         effort = DEFAULT_EFFORT
