@@ -64,8 +64,9 @@ def _write_credentials(path: Path, data: dict) -> None:
     """Atomic replace: a mode-0600 temp file in the same directory, then os.replace."""
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".credentials.", suffix=".tmp")
     try:
-        os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w") as fh:
+            if hasattr(os, "fchmod"):        # not on Windows; mkstemp already makes it 0600
+                os.fchmod(fh.fileno(), 0o600)
             json.dump(data, fh)
             fh.flush()
             os.fsync(fh.fileno())

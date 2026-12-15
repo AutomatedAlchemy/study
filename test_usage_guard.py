@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 
+import pytest
+
 HERE = Path(__file__).resolve().parent
 _spec = importlib.util.spec_from_file_location("study_usage_guard", HERE / "usage_guard.py")
 ug = importlib.util.module_from_spec(_spec)
@@ -89,6 +91,18 @@ def test_a_failed_write_back_warns_on_stderr_and_still_returns_the_token(tmp_pat
     assert ug.access_token(now_ms=1_000) == "new"
     err = capsys.readouterr().err
     assert str(path) in err and "login" in err and "disk full" in err
+
+
+def test_write_credentials_works_without_fchmod_and_cleans_up_on_failure(tmp_path, monkeypatch):
+    target = tmp_path / ".credentials.json"
+    monkeypatch.delattr(ug.os, "fchmod")                       # Windows has none
+    ug._write_credentials(target, {"a": 1})
+    assert json.loads(target.read_text()) == {"a": 1}
+    monkeypatch.undo()
+    monkeypatch.setattr(ug.os, "fchmod", lambda *a: (_ for _ in ()).throw(OSError("denied")))
+    with pytest.raises(OSError):
+        ug._write_credentials(target, {"a": 2})
+    assert json.loads(target.read_text()) == {"a": 1} and not list(tmp_path.glob(".credentials.*.tmp"))
 
 
 def test_writable_checks_file_and_directory(tmp_path):
