@@ -1943,6 +1943,87 @@ def test_mode_builder_asks_first_and_the_session_saves(tmp_path, monkeypatch, sp
     assert keys(down, down, down, down, ord("s")) == ("mode_new", (a, None))   # the course row
 
 
+
+def test_tui_menu_gives_the_same_results_without_letter_keys(tmp_path, monkeypatch):
+    import collections
+    a, b = str(tmp_path / "a"), str(tmp_path / "b")
+    monkeypatch.setattr(curses, "curs_set", lambda _: None)
+    monkeypatch.setattr(m, "_init_colors", lambda: collections.defaultdict(int))
+    monkeypatch.setattr(m, "_available_models", lambda full=False: ["opus", "sonnet"])
+    monkeypatch.setattr(m, "_exam_banner_lines", lambda: [])
+    monkeypatch.setattr(m, "_detect_backends", lambda: {"opencode": True, "claude": True, "gemini": False})
+    monkeypatch.setattr(m, "ENGINE", "claude")
+    monkeypatch.setattr(m.time, "monotonic", lambda: 0.0)
+    menu = {"workspaces": [a, b], "default": a, "saved_modes": []}
+    up, down, right, enter, esc = curses.KEY_UP, curses.KEY_DOWN, curses.KEY_RIGHT, 10, 27
+    def keys(*seq):          # q at the end: a miscounted sequence quits instead of hanging
+        return m._menu_loop_tui(MockCursesScreen(list(seq) + [esc, esc, ord("q")], (60, 120)), menu)
+    # focus starts on the default course: Enter starts it, → lists the other actions
+    assert keys(enter) == ("launch", a)
+    assert keys(down, enter) == ("launch", b)
+    assert keys(right, down, down, down, enter, down, down, enter) == ("gaertner", [a])
+    assert keys(right, down, down, enter) == ("mode_new", (a, None))
+    # the setting rows above the list open a list to pick from
+    to_backend = [up] * 7          # Begleiter, Quickie, Eigener Modus, then four settings
+    assert keys(*to_backend, enter, up, enter) == ("engine", "opencode")
+    assert keys(*to_backend, enter, down, enter) == ("quit", None)   # agy is missing: a hint
+    assert keys(*to_backend, down, enter, down, enter) == ("quit", None)
+    assert menu["medium"] == "board"
+    # the Gärtner row: a checklist of the courses, the start at its end
+    assert keys(down, down, down, enter, up, 32, down, enter) == ("gaertner", [b])
+    assert keys(ord("g"), enter) == ("gaertner", [])           # the cursor starts on the start entry
+    assert keys(down, down, down, down, enter) == ("quit", None)
+    # the mouse: rows 9-14 are Begleiter, Quickie, Eigener Modus, a, b, add; 3-6 the settings
+    events = []
+    monkeypatch.setattr(curses, "getmouse", lambda: events.pop(0))
+    click = lambda y: (0, 4, y, 0, curses.BUTTON1_PRESSED)
+    wheel_down = (0, 4, 12, 0, getattr(curses, "BUTTON5_PRESSED", 0) or 0x200000)
+    if getattr(curses, "BUTTON5_PRESSED", 0):
+        events[:] = [wheel_down]
+        assert keys(curses.KEY_MOUSE, enter) == ("launch", b)
+    events[:] = [click(13), click(13)]                   # first click moves, the second opens
+    assert keys(curses.KEY_MOUSE, curses.KEY_MOUSE) == ("launch", b)
+    events[:] = [click(3), click(3), (0, 90, 40, 0, curses.BUTTON1_PRESSED), click(9), click(9)]
+    assert keys(*[curses.KEY_MOUSE] * 5) == ("begleiter", None)    # a click outside closes the list
+    assert [v for _, v in m._tui_row_actions(menu, a, a)] == ["start", "once", "mode_new", "gaertner", "delete"]
+    assert "default" in [v for _, v in m._tui_row_actions(menu, b, a)]
+
+
+
+def test_the_tui_menu_autostarts_like_the_old_one(monkeypatch, tmp_path):
+    """Untouched for ten seconds the default menu starts the due mode, else the default;
+    a resize does not count as a key, any key or click cancels, and with no backend
+    there is no countdown."""
+    def expired():      # the clock reads 0 at the start and 11 s later
+        clock = iter([0.0, 0.0])
+        monkeypatch.setattr(m.time, "monotonic", lambda: next(clock, 11.0))
+    def run(keys, installed=ALL, mode=False):
+        _menu(monkeypatch, tmp_path, [ord("q")], installed)  # the same stubs as the old loop's tests
+        data = {"workspaces": [str(tmp_path)], "default": str(tmp_path)}
+        if mode:
+            m._save_mode(data, "Tag", "Bereite den Tag vor")
+            m._set_mode_field(data, "Tag", daily=True)
+        expired()
+        return m._menu_loop_tui(MockCursesScreen(list(keys) + [27, ord("q")]), data)
+    assert run([-1, curses.KEY_RESIZE, -1]) == ("launch", str(tmp_path))
+    assert run([-1], mode=True) == ("custom", ("Bereite den Tag vor", None, "Tag"))
+    assert run([curses.KEY_DOWN]) == ("quit", None)                 # a key cancels
+    monkeypatch.setattr(m, "_tui_mouse", lambda: (0, 0, "down"))
+    assert run([curses.KEY_MOUSE]) == ("quit", None)                # so does the wheel
+    assert run([-1], installed={"opencode": False, "claude": False, "gemini": False}) == ("quit", None)
+
+def test_the_tui_menu_is_the_default_and_classic_opens_the_old_one(monkeypatch):
+    import curses as real_curses
+    used = []
+    monkeypatch.setattr(m, "_needs_konsole_reexec", lambda: False)
+    monkeypatch.setattr(m, "_migrate_shortcuts", lambda: None)
+    monkeypatch.setattr(real_curses, "wrapper", lambda loop, data: used.append(loop) or ("quit", None))
+    monkeypatch.delenv("STUDY_MENU", raising=False)
+    assert m.run_menu() == 0
+    monkeypatch.setenv("STUDY_MENU", "classic")
+    assert m.run_menu() == 0
+    assert used == [m._menu_loop_tui, m._menu_loop]
+
 def test_wv_run_steps_order_failures_and_dry_run(tmp_path, monkeypatch, capsys):
     import wochenvorbereitung as wv
     prog = tmp_path / "prog"; prog.write_text("#!/bin/sh\n"); prog.chmod(0o755)
@@ -2237,6 +2318,7 @@ def test_after_a_declined_install_b_goes_on_to_claude(monkeypatch, tmp_path):
     monkeypatch.setattr(m, "_install_opencode", lambda: False)        # declined
     monkeypatch.setattr("builtins.input", lambda *a: "")
     monkeypatch.setattr(m, "ENGINE", "gemini")
+    monkeypatch.setenv("STUDY_MENU", "classic")
     m._register_workspace(_courses(tmp_path, "a")[0])
     keys = iter([[ord("b")], [ord("b"), ord("q")], [ord("q")], [ord("q")]])
     actions = []

@@ -17,7 +17,7 @@ back and does not overwrite it. Flag and variable never write it; only a menu sw
 `_detect_backends()` checks files only (`shutil.which`, `~/.opencode/bin/opencode`,
 `~/.local/bin/agy`, `~/.claude/local/claude`, `~/.local/bin/claude`); the menu runs it on
 open and after an install. The menu's Backend row (`_backend_row`) lists the three with
-`installiert`/`fehlt`; `b` returns an action from `_menu_loop` (`("engine", name)` or
+`installiert`/`fehlt`; a pick in its list (or `b`) returns an action from the menu loop (`("engine", name)` or
 `("install_opencode", None)`), and `run_menu` saves, calls `_set_engine`, reloads the
 registry and re-enters the menu. No engine swap happens inside curses. After a declined
 or failed install `run_menu` opens the next `_menu_loop` with `backend_from="opencode"`, so
@@ -350,6 +350,18 @@ start instead of editing the text. `p` elsewhere is the one-off Auftrag (`--auft
 `--dry-run` prints the launch for `--new-mode` and `--auftrag` (`_show_launch`). The same holds for
 `--begleiter`, `--quickie`, `--gaertner` and `--add`: a dry Quickie is not counted for the streak.
 
+## Menu: two layouts, one contract
+
+`run_menu` opens `_menu_loop_tui` (the default since 2026-12-16) or, with `STUDY_MENU=classic`,
+`_menu_loop`. Both return the same `(action, payload)` tuples, so `run_menu` dispatches
+them the same way. The TUI layout shows the settings as rows whose Enter opens a
+`_tui_pick` list, and every other action in the list `→` opens on a row
+(`_tui_row_actions`, one place for what a row offers). The classic letters stay as
+unlisted shortcuts. Mouse: clicks and the wheel only (`_tui_mouse`); no position reports,
+so a moving pointer does not cancel the autostart countdown. `Esc` closes a list and
+never the menu; `q` or the Beenden row quit. The countdown, the confirm dialogs and the
+focus on the due mode are the same as in `_menu_loop`.
+
 ## Gärtner: maintenance by chat, plan before change
 
 `g` in the menu (and `--gaertner [PFAD…]`) routes to `_launch_gaertner`: one
@@ -365,11 +377,13 @@ session); `_archiv/` over deletion. It also tells the session which lines the
 menu parses, so a merge leaves one valid `Fortschritt:` line and resets the
 overview to `Übersicht: fehlt`.
 
-It is a key, not a row: no sentinel, not a valid default, no registry state,
+In `_menu_loop` it is a key, in `_menu_loop_tui` a menu-internal row (`_TUI_GAERTNER`);
+either way it is not in `_SENTINELS`, not a valid default, no registry state,
 no streak. A CLI focus path that is not registered is shown but not
 registered, because registering is itself a change that needs the plan.
 
-The multiselect exists for the focus and is menu state only (`multi`,
+`_menu_loop_tui` picks the focus with a checklist (`gaertner_pick`, its last
+entry starts the Gärtner). The multiselect of the classic layout exists for the focus and is menu state only (`multi`,
 `checked` in `_menu_loop`): Space opens it with the cursor row checked, Space
 toggles, `g` returns `("gaertner", checked)`, Enter/Esc/`q` leave it. Inside
 the mode the other keys (`d`, `x`, the switches) are ignored on purpose, and
@@ -382,7 +396,7 @@ and sources.
 
 The working medium (Xournal++ vs Tutor Board) is deliberately NOT part of the
 SSoT in the course docs — it is cross-course infrastructure. Two launcher-owned
-pieces: the *choice* (registry key `medium`, menu key `m`, `--set-medium`,
+pieces: the *choice* (registry key `medium`, the menu's Userspace row, `--set-medium`,
 `STUDY_MEDIUM` override, default `xournalpp`) and the *mechanics*
 (`templates/media/<name>.md`, appended to the system prompt by
 `_assemble_prompt` — only the active medium's file, fail-into-silence when
@@ -590,7 +604,7 @@ The pick is used exactly as set — there is no tier detection and no clamp
 (user, 2026-09-16). `auto`, the `STUDYCLAUDE_MODEL` / `STUDYCLAUDE_EFFORT`
 overrides and the tier lookup they fed were all removed then; `tier.py` is
 retained but no longer imported. They are launcher-level switches shaped exactly like the medium
-switch (menu keys `m` / `o` / `e`, `--set-medium` / `--set-model` /
+switch (menu rows Userspace / Modell / Effort, `--set-medium` / `--set-model` /
 `--set-effort`, env override on top),
 and `_select_model` / `_select_effort` are the model readers. An explicit pick
 bypasses `tier_effort` on purpose: choosing `high` in the menu on a Max host must

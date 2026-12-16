@@ -78,19 +78,21 @@ answers to pick from. Then it shows you a short name and a written-out instructi
 OK it saves both itself with
 `openstudy --save-mode NAME` (the instruction on stdin) as a named mode (`saved_modes` in the
 registry) and offers to start it right away. The session starts at the courses' common root,
-like the Begleiter. `s` on a course row does the same inside that course and binds the mode to
-it, `s` on any other row is the same as the mode row. From the shell, use
+like the Begleiter. „Modus für diesen Kurs anlegen …“ in a course row's `→` list (or `s` on
+the row) does the same inside that course and binds the mode to it. From the shell, use
 `--new-mode [WORKSPACE]`.
 
 Saved modes show up as `↳ Name` rows under the mode row, with the course name when they have
 one. Enter starts one: the session gets the instruction as its `<auftrag>`, plus the time, the
-exams and every dossier. `p` starts it once with one added line („heute nur 20 min“), and `x`
-removes it. `s` on a `↳` row starts the same interview to revise that mode: the tutor says what
+exams and every dossier. `→` on the row opens its other actions: „Einmal mit Zusatz starten …“
+runs it once with one added line („heute nur 20 min“), „Modus löschen“ removes it, and
+„Überarbeiten …“ starts the same interview to revise that mode: the tutor says what
 the mode does now, asks what should change, and saves the result in place, under the old or a new name
 (`--save-mode NAME --replaces OLD`). A mode whose course is no longer registered runs across
 all courses.
 
-For a one-off session without a saved mode, press `p` and type one line, for example
+For a one-off session without a saved mode, pick „Einmaliger Auftrag …“ in a row's `→` list
+(or press `p`) and type one line, for example
 „Nachbereitung der Vorlesung von heute“ or „30 min Klausursimulation Chemie“. On a course row
 it runs inside that course, with its CLAUDE.md loaded, otherwise across all courses. The text
 is not kept. From the shell, use `--auftrag "TEXT" [WORKSPACE]`.
@@ -126,17 +128,17 @@ registered has no pick to make and ignores it.
 ## Gärtner
 
 The Gärtner is a maintenance session, not a study session: no Häppchen, no
-tutoring. Press `g` in the menu (or run `openstudy --gaertner`) and tell it in chat
+tutoring. Pick the Gärtner row in the menu (or run `openstudy --gaertner`) and tell it in chat
 what to do with your courses — clean one up, merge two into one, revise a
 course's `CLAUDE.md` against the current template. It gets every course's
 dossier and your upcoming exams, greets you, names up to three things it notices
 (two courses on the same subject, a long-idle course, a missing overview) and
 asks what you want to tackle. It starts at the courses' common parent folder.
 
-`Space` in the menu opens a multiselect with the course under the cursor
-checked; `Space` toggles a course, `Enter` or `Esc` goes back. Courses checked
-when you press `g` are named as the focus; the others are there for comparison
-and change only when you say so.
+The Gärtner row opens a checklist of your courses: `Enter` ticks or unticks one,
+and the last entry, „Gärtner starten“, starts it. „Gärtner für diesen Kurs“ in a
+course row's `→` list opens it with that course ticked. Ticked courses are named
+as the focus; the others are there for comparison and change only when you say so.
 From a script, `openstudy --gaertner PFAD…` sets the focus; a path that is not
 registered is shown but not registered.
 

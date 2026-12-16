@@ -3687,6 +3687,465 @@ def _menu_loop(stdscr, data: dict, backend_from: "str | None" = None):
             return ("launch", rows[idx])
 
 
+# ----------------------------------------------------------------------------
+# Menu, the default layout since 2026-12-16 (`STUDY_MENU=classic` opens _menu_loop
+# instead): the settings are rows with a list to pick from, every other action is in
+# the list that → opens on a row, and the mouse works. Same (action, payload) results
+# as _menu_loop; its letter keys still work here but are not shown.
+# ----------------------------------------------------------------------------
+_TUI_SETTINGS = ("backend", "medium", "model", "effort")
+_TUI_SETTING_LABELS = {"backend": "Backend", "medium": "Userspace", "model": "Modell",
+                       "effort": "Effort"}
+_TUI_GAERTNER = "\x00tui-gaertner"
+_TUI_QUIT = "\x00tui-quit"
+
+
+def _tui_row_actions(data: dict, row: str, default) -> list:
+    """The list → opens on a row of the TUI menu: (label, verb) pairs, the start first."""
+    if row == _ADD_SENTINEL:
+        return [("Kurs oder Pfad hinzufügen …", "add")]
+    if row == _CUSTOM_SENTINEL:
+        return [("Modus anlegen …", "mode_new"),
+                ("Einmaliger Auftrag ohne Kurs …", "once")]
+    if row == _TUI_GAERTNER:
+        return [("Kurse auswählen und Gärtner starten …", "open")]
+    if row == _TUI_QUIT:
+        return [("Beenden", "open")]
+    if _is_saved_row(row):
+        mode = _find_mode(data, row[len(_SAVED_PREFIX):])
+        if not mode:
+            return []
+        return [("Starten", "start"),
+                ("Einmal mit Zusatz starten …", "once"),
+                ("Überarbeiten …", "mode_new"),
+                ("Täglich zuerst: aus" if mode["daily"] else "Täglich zuerst: an", "daily"),
+                ("Modus löschen", "delete")]
+    acts = [("Starten", "start")]
+    course = row in data["workspaces"]
+    if course:
+        acts += [("Einmaliger Auftrag für diesen Kurs …", "once"),
+                 ("Modus für diesen Kurs anlegen …", "mode_new"),
+                 ("Gärtner für diesen Kurs", "gaertner")]
+    if row != default:
+        acts.append(("Als Standard setzen", "default"))
+    if course:
+        acts.append(("Kurs entfernen …", "delete"))
+    return acts
+
+
+def _tui_row_label(data: dict, row: str, progress: dict, default) -> tuple:
+    """Text and colour key of a row of the TUI menu."""
+    if row == _ADD_SENTINEL:
+        return "Neuen Kurs / Pfad hinzufügen …", "add"
+    if row == _BEGLEITER_SENTINEL:
+        return "☀ Begleiter — was laut Stundenplan jetzt dran ist", "begleiter"
+    if row == _QUICKIE_SENTINEL:
+        return "⚡ Quickie — ein kurzes Häppchen" + _quickie_suffix(data), "quickie"
+    if row == _CUSTOM_SENTINEL:
+        return "✎ Eigener Modus anlegen …", "tutor"
+    if row == _TUI_GAERTNER:
+        return "Gärtner …", "path"
+    if row == _TUI_QUIT:
+        return "Beenden", "foot"
+    if _is_saved_row(row):
+        mode = _find_mode(data, row[len(_SAVED_PREFIX):])
+        return "   ↳ " + (_mode_label(data, mode) if mode else row[len(_SAVED_PREFIX):]), "tutor"
+    return _course_label(data, row) + progress.get(row, ""), ("star" if row == default else "path")
+
+
+def _tui_mouse() -> "tuple | None":
+    """(y, x, kind) of the mouse event just read; kind is click, up or down."""
+    import curses
+    try:
+        _, mx, my, _, bstate = curses.getmouse()
+    except curses.error:
+        return None
+    if bstate & getattr(curses, "BUTTON4_PRESSED", 0):
+        return my, mx, "up"
+    if bstate & getattr(curses, "BUTTON5_PRESSED", 0):
+        return my, mx, "down"
+    if bstate & (curses.BUTTON1_PRESSED | curses.BUTTON1_CLICKED):
+        return my, mx, "click"
+    return None
+
+
+def _tui_pick(stdscr, C, title: str, options: list, current: int = 0,
+              y: int = 2, x: int = 4) -> "int | None":
+    """A box with a list, drawn over the menu. ↑/↓, the wheel or a click moves; Enter, →
+    or a click on an entry picks it; Esc, ← or a click outside closes. Returns the index."""
+    import curses
+    if not options:
+        return None
+    h, w = stdscr.getmaxyx()
+    width = min(max(len(title) + 6, *(len(o) + 6 for o in options)), max(20, w - 1))
+    shown = max(1, min(len(options), h - 2))     # a taller list scrolls inside the box
+    y = max(0, min(y, h - shown - 2))
+    x = max(0, min(x, w - width - 1))
+    idx = current if 0 <= current < len(options) else 0
+    first = 0
+    stdscr.timeout(-1)
+    while True:
+        first = min(max(first, idx - shown + 1), idx)
+        _safe_addstr(stdscr, y, x, ("╭─ " + title + " ").ljust(width - 1, "─") + "╮", C["title"])
+        for row, i in enumerate(range(first, first + shown)):
+            mark = " ▶ " if i == idx else "   "
+            attr = (C["tutor"] | curses.A_BOLD) if i == idx else C["path"]
+            _safe_addstr(stdscr, y + 1 + row, x, "│", C["title"])
+            _safe_addstr(stdscr, y + 1 + row, x + 1, (mark + options[i])[:width - 2].ljust(width - 2), attr)
+            _safe_addstr(stdscr, y + 1 + row, x + width - 1, "│", C["title"])
+        foot = ("─ ▲▼ " if first or first + shown < len(options) else "")
+        _safe_addstr(stdscr, y + 1 + shown, x, ("╰" + foot).ljust(width - 1, "─") + "╯", C["title"])
+        stdscr.refresh()
+        ch = stdscr.getch()
+        if ch == curses.KEY_MOUSE:
+            hit = _tui_mouse()
+            if not hit:
+                continue
+            my, mx, kind = hit
+            if kind != "click":
+                ch = curses.KEY_UP if kind == "up" else curses.KEY_DOWN
+            elif y < my <= y + shown and x <= mx < x + width:
+                return first + my - y - 1
+            else:
+                return None
+        if ch in (curses.KEY_UP, ord("k")):
+            idx = (idx - 1) % len(options)
+        elif ch in (curses.KEY_DOWN, ord("j")):
+            idx = (idx + 1) % len(options)
+        elif ch in (curses.KEY_ENTER, 10, 13, curses.KEY_RIGHT, ord(" ")):
+            return idx
+        elif ch in (-1, 27, curses.KEY_LEFT, ord("q"), curses.KEY_BACKSPACE, 127,
+                    curses.KEY_RESIZE):
+            return None
+
+
+def _menu_loop_tui(stdscr, data: dict):
+    import curses
+    try:
+        curses.curs_set(0)
+    except curses.error:        # a terminal that cannot hide the cursor (vt100)
+        pass
+    C = _init_colors()
+    try:
+        curses.set_escdelay(25)
+    except Exception:
+        pass
+    try:
+        # No position reports: a moving pointer must not cancel the countdown.
+        curses.mousemask(curses.BUTTON1_PRESSED | curses.BUTTON1_CLICKED
+                         | getattr(curses, "BUTTON4_PRESSED", 0)
+                         | getattr(curses, "BUTTON5_PRESSED", 0))
+        curses.mouseinterval(0)
+    except Exception:
+        pass
+    workspaces = list(data["workspaces"])
+    default = data["default"]
+    due = _due_mode(data)
+    auto = (_SAVED_PREFIX + due["name"]) if due and workspaces else default
+    installed = _detect_backends()
+    autostart = bool(auto) and bool(workspaces) and any(installed.values())
+    interacted = False
+    hint = "" if any(installed.values()) else (
+        "Kein Backend gefunden. Unter „Backend“ lässt sich opencode installieren.")
+    start = time.monotonic()
+    exams = _exam_banner_lines() + _conflict_banner_lines() + _course_error_lines(data)
+    progress = {ws: _progress_suffix(ws) + _overview_suffix(ws) for ws in workspaces}
+    medium = str(data.get("medium") or "xournalpp")
+    if medium not in _MEDIA:
+        medium = "xournalpp"
+    model = str(data.get("model") or "").strip()
+    if not _known_model(model):
+        model = _default_model()
+    effort = str(data.get("effort") or DEFAULT_EFFORT).lower()
+    if effort not in _EFFORTS:
+        effort = DEFAULT_EFFORT
+    models_list: list[str] = _available_models()
+
+    def entries() -> list:
+        rows = _menu_rows(workspaces, [m["name"] for m in _saved_modes(data)])
+        return ([("set", s) for s in _TUI_SETTINGS] + [("row", r) for r in rows]
+                + ([("row", _TUI_GAERTNER)] if workspaces else []) + [("row", _TUI_QUIT)])
+
+    items = entries()
+    focus = (items.index(("row", auto)) if ("row", auto) in items
+             else 0 if not any(installed.values()) else len(_TUI_SETTINGS))
+    ypos: dict = {}          # screen row -> index in items, for the mouse
+    offset = 0               # first body line on screen
+
+    def setting_value(name: str) -> str:
+        if name == "backend":
+            return _BACKEND_LABELS[ENGINE] + ("" if installed.get(ENGINE) else " (fehlt)")
+        if name == "medium":
+            return _MEDIUM_LABELS[medium]
+        if name == "model":
+            return _model_label(model)
+        return _EFFORT_LABELS[effort]
+
+    def pick_setting(name: str, y: int, full: bool = False):
+        """Opens the list for a setting row. Returns an action tuple or None."""
+        nonlocal medium, model, effort, hint
+        if name == "backend":
+            def state(b):
+                if b == ENGINE:
+                    return "aktiv"
+                if installed.get(b):
+                    return "installiert"
+                return "fehlt — installieren" if b == "opencode" else "fehlt"
+            order = list(_BACKEND_ORDER)
+            i = _tui_pick(stdscr, C, "Backend", [f"{_BACKEND_LABELS[b]:<12} {state(b)}" for b in order],
+                          order.index(ENGINE) if ENGINE in order else 0, y, 16)
+            if i is None:
+                return None
+            chosen = order[i]
+            if installed.get(chosen):
+                return ("engine", chosen) if chosen != ENGINE else None
+            if chosen == "opencode":
+                return ("install_opencode", None)
+            hint = _BACKEND_HINTS[chosen]
+        elif name == "medium":
+            i = _tui_pick(stdscr, C, "Userspace", [_MEDIUM_LABELS[m] for m in _MEDIA],
+                          _MEDIA.index(medium), y, 16)
+            if i is not None:
+                medium = data["medium"] = _MEDIA[i]          # persisted by the caller
+        elif name == "model":
+            more = ENGINE != "claude"
+            if not full:
+                labels = [_model_label(x) for x in models_list] + (["Alle Modelle …"] if more else [])
+                i = _tui_pick(stdscr, C, "Modell", labels,
+                              models_list.index(model) if model in models_list else 0, y, 16)
+                if i is None:
+                    return None
+                full = i == len(models_list)
+                if not full:
+                    model = data["model"] = models_list[i]    # persisted by the caller
+            if full:
+                model = data["model"] = _model_selection_menu(
+                    stdscr, C, _available_models(full=True) if more else models_list, model)
+        else:
+            i = _tui_pick(stdscr, C, "Effort", list(_EFFORTS), _EFFORTS.index(effort), y, 16)
+            if i is not None:
+                effort = data["effort"] = _EFFORTS[i]        # persisted by the caller
+        return None
+
+    def gaertner_pick(checked: list):
+        """Checklist of the courses; returns ("gaertner", focus) or None."""
+        cur = workspaces.index(checked[0]) if checked else len(workspaces)
+        while True:
+            labels = [("☑ " if ws in checked else "☐ ") + _course_label(data, ws) for ws in workspaces]
+            labels.append("▶ Gärtner starten" + (
+                f" (Schwerpunkt: {len(checked)} Kurs{'e' if len(checked) > 1 else ''})"
+                if checked else " (ohne Schwerpunkt)"))
+            i = _tui_pick(stdscr, C, "Gärtner: Kurse markieren", labels, cur, 2, 4)
+            if i is None:
+                return None
+            if i == len(workspaces):
+                return ("gaertner", list(checked))
+            ws = workspaces[i]
+            checked.remove(ws) if ws in checked else checked.append(ws)
+            cur = i
+
+    def row_action(row: str, verb: str):
+        """Does `verb` for a row. Returns an action tuple, or None to stay in the menu."""
+        nonlocal default, items, workspaces, focus, due, auto
+        mode = _find_mode(data, row[len(_SAVED_PREFIX):]) if _is_saved_row(row) else None
+        if verb == "open":
+            if row == _TUI_QUIT:
+                return ("quit", None)
+            if row == _TUI_GAERTNER:
+                return gaertner_pick([])
+            if row == _ADD_SENTINEL:
+                return ("add", None)
+            if row == _CUSTOM_SENTINEL:
+                return ("mode_new", (None, None))
+            verb = "start"
+        if verb == "start":
+            if mode:
+                return ("custom", (mode["text"], _mode_course(data, mode), mode["name"]))
+            if row == _BEGLEITER_SENTINEL:
+                return ("begleiter", None)
+            if row == _QUICKIE_SENTINEL:
+                return ("quickie", None)
+            if row in workspaces:
+                return ("launch", row)
+        elif verb == "add":
+            return ("add", None)
+        elif verb == "once" and workspaces:
+            course = row if row in workspaces else (_mode_course(data, mode) if mode else None)
+            if mode:
+                extra = _text_input(
+                    stdscr, C, f"„{_shorten(mode['name'], 40)}“ einmal mit Zusatz starten",
+                    "Was gilt nur für diesen Start? z.B. „heute nur 20 min“, „nur Kapitel 3“")
+                if extra:
+                    return ("custom", (f"{mode['text']}\n\nNur für diesen Start gilt "
+                                       f"zusätzlich: {extra}", course, None))
+                return None
+            text = _text_input(
+                stdscr, C, "Einmaliger Auftrag" + (f" — {Path(course).name}" if course else ""),
+                "Was soll die Session machen? z.B. „Nachbereitung der Vorlesung von heute“, "
+                "„30 min Klausursimulation“, „erklär mir Kapitel 3 nochmal“")
+            if text:
+                return ("custom", (text, course, None))
+        elif verb == "mode_new" and workspaces:
+            if mode:
+                return ("mode_new", (_mode_course(data, mode), mode["name"]))
+            return ("mode_new", (row if row in workspaces else None, None))
+        elif verb == "gaertner" and row in workspaces:
+            return gaertner_pick([row])
+        elif verb in ("default", "daily"):
+            if mode:
+                _set_mode_field(data, mode["name"], daily=not mode["daily"])   # persisted by the caller
+                due = _due_mode(data)
+                auto = (_SAVED_PREFIX + due["name"]) if due else default
+            elif row not in (_ADD_SENTINEL, _CUSTOM_SENTINEL, _TUI_GAERTNER, _TUI_QUIT):
+                default = data["default"] = row                                 # persisted by the caller
+        elif verb == "delete":
+            if mode:
+                _delete_mode(data, mode["name"])
+            elif row in workspaces and _confirm_delete(stdscr, C, row, data["workspaces"]):
+                data["workspaces"].remove(row)
+                if data["default"] == row:
+                    data["default"] = None
+                _ensure_default(data)
+                workspaces = list(data["workspaces"])
+                default = data["default"]
+            items = entries()
+            focus = min(focus, len(items) - 1)
+        return None
+
+    # The old letter keys, kept as shortcuts: setting rows open their list, the rest act
+    # on the highlighted row.
+    letter_settings = {ord("b"): "backend", ord("m"): "medium", ord("o"): "model",
+                       ord("O"): "model", ord("M"): "model", ord("e"): "effort"}
+    letter_verbs = {ord("p"): "once", ord("s"): "mode_new", ord("x"): "delete",
+                    curses.KEY_DC: "delete", ord("d"): "default"}
+
+    while True:
+        stdscr.timeout(200)      # a list or a text entry set it to blocking
+        remaining = 10.0 - (time.monotonic() - start)
+        stdscr.erase()
+        # The body is built first and scrolled so that the highlighted row stays in view;
+        # the key line, the countdown and the hint keep the bottom rows.
+        body: list = [([(0, f"╭─ {_command_name()} ─╮", C["title"])], None), ([], None)]
+        if exams:
+            body.append(([(0, "  ⏳ Nächste Klausuren", C["title"])], None))
+            body += [([(0, text, C[severity])], None) for text, severity in exams]
+            body.append(([], None))
+        section = None
+        for i, (kind, val) in enumerate(items):
+            here = "set" if kind == "set" else ("more" if val in (_TUI_GAERTNER, _TUI_QUIT) else "rows")
+            if here != section:
+                if section is not None:
+                    body.append(([], None))
+                body.append(([(2, {"set": "Einstellungen", "rows": "Lernen",
+                                   "more": "Weiteres"}[here], C["foot"])], None))
+                section = here
+            selected = i == focus
+            mark = " ▶ " if selected else "   "
+            if kind == "set":
+                head = f"{mark}{_TUI_SETTING_LABELS[val]:<11}"
+                value = setting_value(val)
+                body.append(([(0, head, C["title"]),
+                              (len(head), value, (C["tutor"] | curses.A_BOLD) if selected else C["tutor"]),
+                              (len(head) + len(value), "  ›", C["foot"])], i))
+            else:
+                label, color = _tui_row_label(data, val, progress, default)
+                line = mark + label + ("   ★ Standard" if val == default else "")
+                if val == auto != default:
+                    line += "   ★ startet heute zuerst"
+                body.append(([(0, line, (C[color] | curses.A_BOLD) if selected else C[color])], i))
+        height = stdscr.getmaxyx()[0]
+        room = max(3, height - 4)
+        at = next(j for j, (_, item) in enumerate(body) if item == focus)
+        if at < offset:
+            offset = max(0, at - 1)          # with the section heading above it
+        elif at >= offset + room:
+            offset = at - room + 1
+        offset = max(0, min(offset, len(body) - room))
+        ypos.clear()
+        for j, (segs, item) in enumerate(body[offset:offset + room]):
+            for x, text, attr in segs:
+                _safe_addstr(stdscr, j, x, text, attr)
+            if item is not None:
+                ypos[j] = item
+        more = (" · ▲ mehr oben" if offset else "") + (
+            " · ▼ mehr unten" if offset + room < len(body) else "")
+        top = min(room, len(body) - offset)
+        kind, val = items[focus]
+        if kind == "set":
+            what = "Enter oder → öffnet die Auswahl"
+        elif val in (_TUI_GAERTNER, _TUI_QUIT, _ADD_SENTINEL, _CUSTOM_SENTINEL):
+            what = "Enter öffnet"
+        else:
+            what = "Enter startet · → weitere Aktionen"
+        _safe_addstr(stdscr, top, 0,
+                     f"  ↑/↓ wählen · {what} · q beendet · Maus: klicken, Rad{more}", C["foot"])
+        if autostart and not interacted:
+            _safe_addstr(stdscr, top + 1, 0,
+                         f"  ⏱  Autostart {'„' + due['name'] + '“' if auto != default else 'Standard'} "
+                         f"in {max(0, int(remaining) + 1)}s  —  beliebige Taste bricht ab  ",
+                         C["count"])
+        if hint:
+            _safe_addstr(stdscr, top + 2, 0, "  " + hint, C["foot"])
+        stdscr.refresh()
+
+        if autostart and not interacted and remaining <= 0:
+            if auto != default:
+                return ("custom", (due["text"], _mode_course(data, due), due["name"]))
+            if default == _BEGLEITER_SENTINEL:
+                return ("begleiter", None)
+            if default == _QUICKIE_SENTINEL:
+                return ("quickie", None)
+            return ("launch", default)
+
+        ch = stdscr.getch()
+        if ch in (-1, curses.KEY_RESIZE):
+            continue
+        interacted = True
+        if ch == curses.KEY_MOUSE:
+            hit = _tui_mouse()
+            if not hit:
+                continue
+            my, _mx, how = hit
+            if how != "click":
+                ch = curses.KEY_UP if how == "up" else curses.KEY_DOWN
+            elif my in ypos and ypos[my] != focus:
+                focus = ypos[my]
+                continue
+            elif my in ypos:
+                ch = 10          # a click on the highlighted row opens it, like Enter
+            else:
+                continue
+        kind, val = items[focus]
+        row_y = next((y for y, i in ypos.items() if i == focus), 1) + 1   # lists open below it
+        result = None
+        if ch in (curses.KEY_UP, ord("k")):
+            focus = (focus - 1) % len(items)
+        elif ch in (curses.KEY_DOWN, ord("j")):
+            focus = (focus + 1) % len(items)
+        elif ch == ord("q"):
+            return ("quit", None)
+        elif ch in letter_settings:
+            result = pick_setting(letter_settings[ch], row_y, full=ch in (ord("O"), ord("M")))
+        elif ch == ord("g") and workspaces:
+            result = gaertner_pick([])
+        elif ch == ord(" ") and workspaces:
+            result = gaertner_pick([val] if kind == "row" and val in workspaces else [])
+        elif kind == "set" and ch in (curses.KEY_ENTER, 10, 13, curses.KEY_RIGHT, ord("l")):
+            result = pick_setting(val, row_y)
+        elif kind == "row" and ch in (curses.KEY_ENTER, 10, 13):
+            result = row_action(val, "open")
+        elif kind == "row" and ch in (curses.KEY_RIGHT, ord("l")):
+            acts = _tui_row_actions(data, val, default)
+            i = _tui_pick(stdscr, C, "Aktionen", [a for a, _ in acts], 0, row_y, 6)
+            if i is not None:
+                result = row_action(val, acts[i][1])
+        elif kind == "row" and ch in letter_verbs:
+            verb = letter_verbs[ch]
+            result = row_action(val, "daily" if verb == "default" and _is_saved_row(val) else verb)
+        if result:
+            return result
+
+
 OPENCODE_INSTALL_URL = "https://opencode.ai/v2/install"
 
 
@@ -3768,7 +4227,11 @@ def run_menu() -> int:
     backend_from = None
     while True:
         data = _ensure_default(_load_registry())
-        action, ws = curses.wrapper(functools.partial(_menu_loop, backend_from=backend_from), data)
+        # STUDY_MENU=classic: the old layout with letter keys (see _menu_loop_tui).
+        loop = _menu_loop if (_env("MENU") or "").strip().lower() == "classic" else _menu_loop_tui
+        if loop is _menu_loop and backend_from:
+            loop = functools.partial(_menu_loop, backend_from=backend_from)
+        action, ws = curses.wrapper(loop, data)
         backend_from = None
         _save_registry(data)  # persist any default change made with 'd'
         if action == "engine" and ws in ENGINES:

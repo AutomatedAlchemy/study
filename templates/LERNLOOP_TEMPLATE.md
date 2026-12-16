@@ -155,7 +155,7 @@ geändert, verschoben oder gelöscht.
 ## Lern-Loop (der Kern)
 
 **0. Arbeitsmedium** — kommt vom Launcher, nicht aus dieser Datei: der Umschalter
-im Startmenü (`m`) bestimmt Xournal++ oder Tutor Board, und die Mechanik
+im Startmenü (Zeile „Userspace“) bestimmt Xournal++ oder Tutor Board, und die Mechanik
 des aktiven Mediums steht im Systemprompt der Session. **Nicht erfragen.** Der
 User darf **mitten im Lernen wechseln** („lass uns aufs Board", „zurück zu
 Xournal") — dann ab dem nächsten Häppchen im neuen Medium weiterarbeiten und ihn

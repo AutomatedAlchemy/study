@@ -33,10 +33,14 @@ has a **Backend** row that shows all three, each `installiert` or `fehlt`, with 
 active one in brackets:
 
 ```
-✎ Backend: [opencode: installiert]  Claude Code: fehlt  agy: installiert   (b = wechseln)
+╭─ Backend ───────────────────────────────╮
+│ ▶ opencode     aktiv                    │
+│   Claude Code  fehlt                    │
+│   agy          installiert              │
+╰─────────────────────────────────────────╯
 ```
 
-`b` switches to the next backend. An installed one is saved in the registry (top-level
+Enter on the menu's Backend row opens this list. An installed one is saved in the registry (top-level
 `engine`) and the menu opens again under it. A missing opencode is offered for install
 (see [Install](#install)); after a no, the next `b` goes on to Claude Code. For a missing
 Claude Code or agy the menu shows one line on where to get it; nothing is installed for
@@ -49,7 +53,7 @@ opencode, Claude Code, agy. The registry syncs between hosts: a host without the
 backend falls back and leaves the saved value alone. Detection only looks for files
 (`PATH`, `~/.opencode/bin/opencode`, `~/.local/bin/agy`, `~/.claude/local/claude`,
 `~/.local/bin/claude`) and runs when the menu opens and after an install. With no
-backend installed there is no autostart countdown; the menu stays open for `b`.
+backend installed there is no autostart countdown; the menu opens on the Backend row.
 
 One program (`main.py`) with the same Lern-Loop, menu and courses for all backends. The
 courses, the default course, the working medium, the exam file and the Quickie streak are
@@ -80,8 +84,8 @@ python3 main.py --install # desktop icon (autostart can be ticked in the install
 python3 main.py --engine claude   # one start with Claude Code, not saved
 ```
 
-**opencode.** If you have no backend yet, open the menu and press `b`, or pick the
-missing opencode there. It asks `[y/N]` first, then downloads
+**opencode.** If you have no backend yet, open the menu and pick
+`opencode  fehlt — installieren` in the Backend row's list. It asks `[y/N]` first, then downloads
 `https://opencode.ai/v2/install` into a temporary file with Python's standard
 library (no shell pipe), runs it with bash, shows its output and deletes the file. The
 script installs to `~/.opencode/bin` and adds that folder to `PATH` in your shell rc
@@ -105,9 +109,10 @@ says what is missing, and the tool still runs by path.
 | Claude Code | Opus / Sonnet / Haiku / Fable | Opus |
 | agy | Gemini 4 Hydrogen (`gemini`), Neon (`neon`), Carbon (`carbon`), `agy-Standard` (whatever your agy settings use), ids added with `--add-model` (see `agy models`) | Gemini 4 Hydrogen |
 
-`o` cycles through the short list, `O` opens the full one, and `--set-model` takes
+The menu's Modell row opens the short list; its last entry, `Alle Modelle …`, opens the
+full one (opencode and agy). `--set-model` takes
 the same names or any `provider/model` id, e.g.
-`openstudy --set-model opencode/<name>-free`. Effort (`e`, `--set-effort`) applies
+`openstudy --set-model opencode/<name>-free`. Effort (the Effort row, `--set-effort`) applies
 to the six named models (the Gemini ones cap `max` at `xhigh`); with any other model
 opencode uses the model's own setting.
 
@@ -142,7 +147,7 @@ does not know (for example `fable`), uses `opencode-Standard`, your own opencode
 
 ```
 opencode models | grep -i <name>                   # find the exact provider/model id
-openstudy --add-model openai/gpt-5                 # adds it to the `o` list and picks it
+openstudy --add-model openai/gpt-5                 # adds it to the menu's model list and picks it
 openstudy --remove-model openai/gpt-5              # takes it out again
 ```
 
@@ -215,12 +220,17 @@ launcher's config; log in through `/mcps`.
 
 The examples say `openstudy`; add `--engine claude` (or `opencode`, `gemini`) to run one for a backend other than the saved one.
 
-A bare `openstudy` opens a curses picker of your registered courses, exam banner
-above, progress note per row. The top row is the Begleiter, the default persona.
-`↑`/`↓` move · `Enter` starts · `Space` marks courses for the
-Gärtner · `g` Gärtner · `b` backend · `m` medium · `o`/`O` model · `e` effort · `d`
-default · `x` removes the course from the menu, and on request moves its folder
-into `_archiv/` beside it · `q` quits. Untouched for ten seconds it autostarts your default.
+A bare `openstudy` opens a menu in the terminal: exam banner on top, then the settings
+(Backend, Userspace, Modell, Effort), then the Begleiter, the Quickie, your saved modes and
+your courses with a progress note each, then the Gärtner and Beenden. `↑`/`↓` move,
+`Enter` on a setting opens a list to pick from, `Enter` on a row starts it, and `→` opens
+the row's other actions (a one-off task, a new mode for this course, the Gärtner for this
+course, set as default, remove the course and on request move its folder into `_archiv/`
+beside it). The mouse works too: a click selects a row, a second click opens it, the wheel
+scrolls. `Esc` closes a list, `q` quits. Untouched for ten seconds it autostarts your
+default. The letter keys of the old menu (`b` `m` `o` `e` `g` `p` `s` `x` `d`) still reach
+the same setting or action, now through its list; `STUDY_MENU=classic` opens the old menu
+itself.
 
 | Launch | What it does |
 |---|---|
@@ -251,7 +261,7 @@ with its countdown, so you can always get out.
 Sessions work either in **Xournal++ + Firefox** (the default: exercise PDF in the
 browser, calculations on a separate `.xopp` sheet) or on a **Tutor Board** (a web
 whiteboard, one tab per exercise, needs an account on the author's invite-only
-service). Switch with `m`, `openstudy --set-medium xournalpp|board` or
+service). Switch in the menu's Userspace row, with `openstudy --set-medium xournalpp|board` or
 `STUDY_MEDIUM`; verbal mid-session switch and per-course pin in
 [docs/workspace.md](docs/workspace.md#the-medium-switch). How many sketches and
 clips a course gets is one Eckdaten row in its `CLAUDE.md`, see
@@ -310,6 +320,7 @@ Every variable is read as `STUDY_<NAME>`; the old `STUDYCLAUDE_<NAME>` and
 | Variable | Effect |
 |---|---|
 | `STUDY_ENGINE` | Backend when `--engine` is not given (`opencode` \| `claude` \| `gemini`); beats the choice saved by the menu, is never saved itself |
+| `STUDY_MENU` | `classic` opens the old menu with letter keys instead of the default one |
 | `STUDY_REGISTRY` | Path to the registry (default: `./data/registry.json`) |
 | `STUDY_DEFAULT_WORKSPACE` | Override the registered default for one launch |
 | `STUDY_ROOT` | The study root on this host: the course list lives in `<root>/.study/` and onboarding starts searching there (else `host.json`, else `$HOME` for onboarding only) |
