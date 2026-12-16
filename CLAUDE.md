@@ -54,9 +54,9 @@ then skips OAuth. It does not expand `${X}`, `$X` or `{env:X}` in headers, so th
 into the file. `_agy_session_dir` calls `_agy_board_entry` at every launch: the board link
 from the Wochenvorbereitung env file (`_wv_link_source`: registry `env_file`/`link_var`,
 defaults `~/.config/study/wochenvorbereitung.env`/`BOARD_LINK`; read with
-`wv.read_env_value`), `_fetch_bearer`, then `mcp_config.json` with the header, mode 600,
+`wv.read_env_value`), `_fetch_bearer` (5 s timeout here, 60 s for the Wochenvorbereitung), then `mcp_config.json` with the header, mode 600,
 rewritten each time (the folder name hashes prompt, course file and board URL, not the
-token). Any failure leaves tutor-board out and prints one line. Neither link nor token goes
+token). Any failure leaves tutor-board out and prints one line. The gemini text of `_board_login_hint`/`_board_engine_rule` says there is no login and what to check when the tools are missing. Neither link nor token goes
 to output or messages. `_prompt_dir` removes `agy-<16 hex>` folders older than a day.
 
 **opencode is the default backend (user, 2026-10-31)**, because opencode reaches any
@@ -775,7 +775,8 @@ without a person. Invariants:
   x.py`; a refusal cannot be approved). opencode's glob cannot see word boundaries, so there a
   `/` or ` .` earlier in the same sub-command also refuses (`grep x src/ ml_env`). Before
   adding a marker, run `has_secret` over every path under the study root: on 2026-12-16 it
-  refused none of 28,105.
+  refused none of 28,116 (`/environ` is a marker so
+  `/proc/<pid>/environ` stays closed).
   Tested facts (2026-12-16):
   - opencode 2.5.1 matches an edit path **relative to the session folder** when the file is
     inside it (`notiz.md`, `../x` inside a surrounding git repo) and absolute otherwise.

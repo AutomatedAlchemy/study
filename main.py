@@ -286,8 +286,8 @@ def _launch_env() -> dict:
     # nothing here is worth reclaiming.
     env["CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP"] = "1"
     # opencode installs to ~/.opencode/bin and agy lives in ~/.local/bin,
-    # both of which a .desktop launch lacks.
-    for extra_bin in ("~/.opencode/bin", "~/.local/bin"):
+    # and Claude Code may sit in ~/.claude/local; a .desktop launch lacks all three.
+    for extra_bin in ("~/.opencode/bin", "~/.local/bin", "~/.claude/local"):
         path_dir = os.path.expanduser(extra_bin)
         if os.path.isdir(path_dir) and path_dir not in env.get("PATH", "").split(os.pathsep):
             env["PATH"] = path_dir + os.pathsep + env.get("PATH", "")
@@ -509,6 +509,10 @@ def _prompt_file(prompt: str) -> str:
     return str(path)
 
 
+# An interactive start must not wait a minute on a dead network.
+_AGY_BEARER_TIMEOUT = 5
+
+
 def _agy_board_entry() -> "dict | None":
     """The board's MCP entry for agy, with a bearer token in a literal `Authorization`
     header, or None when the board cannot be switched on.
@@ -522,7 +526,7 @@ def _agy_board_entry() -> "dict | None":
     env_file, link_var = _wv_link_source()
     try:
         link = wv.read_env_value(env_file, link_var)
-        bearer = _fetch_bearer(link)
+        bearer = _fetch_bearer(link, timeout=_AGY_BEARER_TIMEOUT)
     except Exception:       # no file, wrong mode, no key, network, bad answer: all the same here
         return None
     if not isinstance(bearer, str) or not bearer:
@@ -809,7 +813,7 @@ def _backend_headless(prompt: str, workdir: str, bearer: "str | None", message: 
     return argv, {}
 
 
-def _fetch_bearer(link: str) -> str:
+def _fetch_bearer(link: str, timeout: float = 60) -> str:
     """Trade a board link for a bearer token (POST /agent/token). Tests mock this."""
     import urllib.request
     origin = _board_mcp_url().rsplit("/mcp", 1)[0]
@@ -817,7 +821,7 @@ def _fetch_bearer(link: str) -> str:
         origin + "/agent/token", data=json.dumps({"link": link}).encode(),
         headers={"content-type": "application/json", "accept": "application/json",
                  "user-agent": "study-wochenvorbereitung/1"})
-    with urllib.request.urlopen(req, timeout=60) as resp:
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.load(resp)["access_token"]
 
 
@@ -1049,8 +1053,9 @@ def _board_login_hint() -> str:
                 f"und melde dich an. {how} Bis dahin kann ich dein Profil nicht "
                 "lesen, keinen Tab bauen und nicht auf deine Abgaben warten.")
     if ENGINE == "gemini":
-        return (f"Das Tutor Board ist eingetragen, aber noch nicht angemeldet: tippe /mcp, "
-                f"wähle {BOARD_MCP_NAME} und melde dich an. {how}")
+        return ("Das Tutor Board ist ohne Anmeldung verbunden. Fehlen seine Tools, "
+                "ist der Token-Abruf beim Start fehlgeschlagen (der Starter hat eine Zeile "
+                "dazu ausgegeben): prüfe die Board-Link-Datei und starte openstudy neu.")
     return (f"Das Tutor Board ist eingetragen, aber noch nicht angemeldet: tippe /mcps, "
             f"wähle {BOARD_MCP_NAME} und melde dich an. {how}")
 
@@ -1082,10 +1087,10 @@ def _board_engine_rule() -> str:
         )
     if ENGINE == "gemini":
         return (
-            f"Die Tutor-Board-Tools gehören dem MCP-Server {BOARD_MCP_NAME}. Fehlen sie "
-            f"oder meldet er eine fehlende Anmeldung, sag dem User: „{_board_login_hint()}“ Bitte "
+            f"Die Tutor-Board-Tools gehören dem MCP-Server {BOARD_MCP_NAME}. Fehlen sie, "
+            f"sag dem User: „{_board_login_hint()}“ Bitte "
             "niemals im Chat um einen Board-Link und baue keinen eigenen Shell-Client; "
-            "die Anmeldung läuft nur über /mcp.\n"
+            "es gibt unter agy keine Anmeldung per /mcp.\n"
             f"{_board_wait_rule()} Starte ihn als Hintergrund-Shell (`run_command` mit kurzem "
             "`WaitMsBeforeAsync`); agy meldet sich automatisch, wenn er endet. Kein Turn endet "
             "nach einer Übergabe ohne laufenden Wait.\n"
@@ -1527,7 +1532,7 @@ def _read_source(path: "Path | str") -> "tuple[dict, bool]":
 def _migrate_legacy(data: dict, sources: "dict | None" = None) -> dict:
     """Fold the old layouts into this registry, once (``"migrated": true``).
 
-    openstudy kept ``model``/``effort``/``medium`` at the top level (they become
+    The old studyclaude kept ``model``/``effort``/``medium`` at the top level (they become
     the claude settings). openstudy had its own registry (its settings become the
     opencode ones) and, for a while, the course list lived in
     ``~/.config/study-courses.json``. Courses are united in that order. The marker
@@ -3387,7 +3392,8 @@ def _menu_loop(stdscr, data: dict):
     # No backend, no countdown: the menu stays open so opencode can be installed (`b`).
     autostart = bool(auto) and bool(workspaces) and any(installed.values())
     interacted = False
-    backend_cursor = ENGINE            # where `b` stands: it moves on from here
+    # `b` moves on from here; with no backend at all the first press lands on opencode.
+    backend_cursor = ENGINE if any(installed.values()) else _BACKEND_ORDER[-1]
     hint = "" if any(installed.values()) else (
         "Kein Backend gefunden. b wählt opencode und bietet die Installation an.")
     start = time.monotonic()

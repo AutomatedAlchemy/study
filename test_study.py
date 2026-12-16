@@ -1219,12 +1219,24 @@ def _board_env(tmp_path, monkeypatch, link="https://example.invalid/L1NK", token
     env.chmod(0o600)
     m._save_registry({"workspaces": [], "default": None,
                       "wochenvorbereitung": {"env_file": str(env)}})
-    calls = []
-    def fake(l):
+    class Calls(list):
+        timeouts = []
+    calls = Calls()
+    timeouts = calls.timeouts
+    def fake(l, timeout=60):
         calls.append(l)
+        timeouts.append(timeout)
         return token
     monkeypatch.setattr(m, "_fetch_bearer", fake)
     return env, calls
+
+
+def test_agy_board_fetch_uses_a_short_timeout(tmp_path, monkeypatch):
+    _, calls = _board_env(tmp_path, monkeypatch)
+    _agy_argv(tmp_path, monkeypatch)
+    assert calls.timeouts == [m._AGY_BEARER_TIMEOUT] and m._AGY_BEARER_TIMEOUT <= 10
+    import inspect
+    assert inspect.signature(m._fetch_bearer).parameters["timeout"].default == 60
 
 
 def test_agy_board_gets_a_bearer_header_in_a_private_file(tmp_path, monkeypatch, capsys):
@@ -1244,7 +1256,7 @@ def test_agy_board_config_is_rewritten_at_every_launch(tmp_path, monkeypatch):
     env, calls = _board_env(tmp_path, monkeypatch)
     ws, argv = _agy_argv(tmp_path, monkeypatch)
     cfg = Path(argv[argv.index("--add-dir") + 1]) / ".agents" / "plugins" / "study" / "mcp_config.json"
-    monkeypatch.setattr(m, "_fetch_bearer", lambda l: "SECOND-TOKEN")
+    monkeypatch.setattr(m, "_fetch_bearer", lambda l, timeout=60: "SECOND-TOKEN")
     argv2 = m._backend_launch("PROMPT TEXT", ws)
     assert argv2[argv2.index("--add-dir") + 1] == argv[argv.index("--add-dir") + 1]   # same folder
     assert "SECOND-TOKEN" in cfg.read_text() and "T0KEN-abc" not in cfg.read_text()
@@ -1262,7 +1274,7 @@ def test_agy_without_a_usable_link_leaves_the_board_out(tmp_path, monkeypatch, c
     elif case == "open_mode":
         env.chmod(0o644)
     else:
-        def boom(link):
+        def boom(link, timeout=60):
             raise OSError(f"cannot reach {link}")
         monkeypatch.setattr(m, "_fetch_bearer", boom)
     ws, argv = _agy_argv(tmp_path, monkeypatch)        # still starts
@@ -1967,6 +1979,26 @@ def test_b_on_a_missing_claude_or_agy_shows_one_hint_and_goes_on(monkeypatch, tm
 def test_b_on_a_missing_opencode_offers_the_install(monkeypatch, tmp_path):
     inst = {"opencode": False, "claude": True, "gemini": True}
     assert _menu(monkeypatch, tmp_path, [ord("b")], inst, engine="gemini")[0] == ("install_opencode", None)
+
+
+def test_the_first_b_with_nothing_installed_offers_the_opencode_install(monkeypatch, tmp_path):
+    nothing = {"opencode": False, "claude": False, "gemini": False}
+    assert _menu(monkeypatch, tmp_path, [ord("b")], nothing)[0] == ("install_opencode", None)
+
+
+def test_the_launch_env_carries_the_claude_local_folder(monkeypatch, tmp_path):
+    (tmp_path / ".claude" / "local").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PATH", "/usr/bin")
+    assert str(tmp_path / ".claude" / "local") in m._launch_env()["PATH"].split(m.os.pathsep)
+
+
+def test_the_agy_board_hint_names_no_login(monkeypatch):
+    monkeypatch.setattr(m, "ENGINE", "gemini")
+    for text in (m._board_login_hint(), m._board_engine_rule()):
+        assert "ohne Anmeldung" in text and "neu" in text
+        assert "melde dich an" not in text and "tippe /mcp" not in text
+    assert "per /mcp" in m._board_engine_rule() and "keine Anmeldung" in m._board_engine_rule()
 
 
 def test_no_backend_means_no_countdown_and_a_hint(monkeypatch, tmp_path):

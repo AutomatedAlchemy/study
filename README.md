@@ -120,8 +120,9 @@ address is not allowed by the board. At every launch the session reads the board
 `link_var`), trades it for a token and writes the token into the session's
 `mcp_config.json` (mode 600, in `$XDG_RUNTIME_DIR/study`, outside the repo). agy does not
 expand variables in headers, so the value has to sit in the file. Without a link, or
-when the trade fails, the board is left out, the session starts anyway and one line says
-so. Session folders older than a day are removed at the next start. It is not pre-ticked
+when the trade fails (it waits 5 seconds at most), the board is left out, the session
+starts anyway and one line says so. There is no login under agy: if the board tools are
+missing, check the link file and restart `openstudy`. Session folders older than a day are removed at the next start. It is not pre-ticked
 in the installer.
 
 The six named models are always in the list, even when opencode does not list them
@@ -171,7 +172,7 @@ model. So a session runs a fixed list of actions without a prompt and asks befor
   `2>/dev/null` or `2>&1`. A prompt for: other redirects (`>`), any
   other command, web fetch and search, writes elsewhere, and edits to configuration files
   inside the root (`.claude/`, `.git/`, `.study/`, `opencode.json` and similar). Reads of
-  `.ssh`, `.env`, `.gnupg`, `.netrc`, credential files, agy's `mcp_config.json` and
+  `.ssh`, `.env`, `.gnupg`, `.netrc`, credential files, `/proc/<pid>/environ`, agy's `mcp_config.json` and
   opencode's own database are refused. So are files ending in `_env`, `_token`, `-token`,
   `.token` or `.key`. In a shell command such a name is refused when it looks like a path
   (it contains `/` or starts with `.` or `~`); a bare word asks, because it can also be a
