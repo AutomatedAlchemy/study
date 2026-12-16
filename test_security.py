@@ -212,7 +212,8 @@ def test_secret_paths_go_by_the_path_end(path, refused):
 
 
 def test_opencode_refuses_secret_files_and_asks_for_secret_words(study, monkeypatch):
-    perm = m.policy.opencode_permission([str(study)], str(study))
+    _, root, course = study
+    perm = m.policy.opencode_permission([str(root)], str(course))
     for key in ("read", "external_directory", "edit"):
         assert perm[key]["*_env"] == "deny" and perm[key]["*.token"] == "deny"
         assert perm[key]["*mcp_config*"] == "deny" and "*_env *" not in perm[key]
@@ -303,6 +304,30 @@ def test_board_wait_takes_only_the_boards_own_wait_url(monkeypatch):
                 "https://board.probable.work/b/../../mcp/wait?t=x"):
         with pytest.raises(ValueError):
             bw.check_url(bad)
+
+
+def test_board_wait_exits_1_on_a_broken_stream(monkeypatch, capsys):
+    import http.client, importlib.util
+    spec = importlib.util.spec_from_file_location("study_board_wait2", HERE / "board_wait.py")
+    bw = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bw)
+    monkeypatch.delenv("STUDY_BOARD_MCP_URL", raising=False)
+    def broken(url):
+        raise http.client.IncompleteRead(b"x")
+    monkeypatch.setattr(bw, "wait_once", broken)
+    url = "https://board.probable.work/b/AbC_1-2/wait?t=x.y&timeout_s=3600"
+    assert bw.main(["board_wait.py", url]) == 1
+    assert "IncompleteRead" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("command", ["cat /proc/self/environ", "cat /proc/1234/environ"])
+def test_proc_environ_is_refused_in_both_engines(command):
+    assert m.policy.shell_decision(command) == "deny"
+    assert m.policy.has_secret("/proc/self/environ")
+    call = {"toolCall": {"name": "view_file", "args": {"AbsolutePath": command.split()[1]}}}
+    assert m.policy.agy_decision(call, []) == "deny"
+    shell_call = {"toolCall": {"name": "run_command", "args": {"CommandLine": command}}}
+    assert m.policy.agy_decision(shell_call, []) == "deny"
 
 
 @pytest.mark.parametrize("engine", ["opencode", "gemini"])

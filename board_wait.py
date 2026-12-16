@@ -14,6 +14,7 @@ server error.
 """
 from __future__ import annotations
 
+import http.client
 import json
 import re
 import sys
@@ -68,7 +69,7 @@ def main(argv: list[str]) -> int:
             return 2
         try:
             payload = wait_once(url)
-        except (OSError, ValueError, urllib.error.URLError) as exc:
+        except (OSError, ValueError, urllib.error.URLError, http.client.HTTPException) as exc:
             print(f"board_wait: {type(exc).__name__}: {exc}", file=sys.stderr)
             return 1
         if not isinstance(payload, dict):

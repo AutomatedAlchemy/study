@@ -56,6 +56,7 @@ SECRET_MARKERS = (
     ".ssh", ".env", ".gnupg", ".netrc", "credential", "id_rsa", "id_ed25519", ".pem",
     "/.gemini/", "opencode/auth", "opencode.db", "opencode/service.json", "mcp_config",
     "client_secret", "refresh_token", "/auth.json", "/gh/hosts", "/.docker/config",
+    "/environ",
 )
 
 # A path that ends in one of these is refused too (`~/.example_env`,
