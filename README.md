@@ -170,7 +170,9 @@ model. So a session runs a fixed list of actions without a prompt and asks befor
   waits for you on the board in place of a curl loop. A prompt for: redirects (`>`), any
   other command, web fetch and search, writes elsewhere, and edits to configuration files
   inside the root (`.claude/`, `.git/`, `.study/`, `opencode.json` and similar). Reads of
-  `.ssh`, `.env`, `.gnupg`, `.netrc` and credential files are refused.
+  `.ssh`, `.env`, `.gnupg`, `.netrc`, credential and token files, `*.key`, files ending in
+  `_env` or `_token`, agy's `mcp_config.json` and opencode's own database are refused.
+  The list goes by file name, so a glob or `grep -r` can still reach a secret.
 - opencode gets the list as `permission` rules in its session config. agy gets it from
   the session plugin's PreToolUse hook (`agy_hook.py`), which answers allow, force_ask or
   deny; the session runs in agy's auto mode because in default mode agy 1.5.31/1.5.32 prompts

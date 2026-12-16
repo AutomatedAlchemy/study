@@ -768,8 +768,10 @@ without a person. Invariants:
   `--permission-mode auto`. opencode and agy take one list from `session_policy.py`: reads,
   `READ_ONLY_COMMANDS` (chained too), edits under `edit_roots` (the study root and the
   session folder, never `$HOME` or above), board tools, `board_wait.py`; secrets
-  (`SECRET_MARKERS`) are refused, config files under the root (`CONFIG_MARKERS`) and the
-  rest ask. Tested facts (2026-12-16):
+  (`SECRET_MARKERS` anywhere in a path or command, `SECRET_ENDINGS` at a path's end, so
+  `tokenizer.py` stays readable) are refused, config files under the root (`CONFIG_MARKERS`)
+  and the rest ask. Before adding a marker, check the study root's file names for it: the
+  2026-12-16 set refuses none of its 25,957 files. Tested facts (2026-12-16):
   - opencode 2.5.1 matches an edit path **relative to the session folder** when the file is
     inside it (`notiz.md`, `../x` inside a surrounding git repo) and absolute otherwise.
     So `opencode_permission` allows a relative `*` only when the session folder lies in a

@@ -28,6 +28,7 @@ because agy 1.5.31/1.5.32 still prompts in default mode after the hook allowed a
 from __future__ import annotations
 
 import os
+import re
 import shlex
 from pathlib import Path
 
@@ -46,11 +47,19 @@ READ_ONLY_COMMANDS = (
 )
 
 # A path or command that contains one of these is refused: keys, env files, tokens of
-# the engines themselves.
+# the engines themselves (agy's mcp_config.json carries the board's bearer token).
 SECRET_MARKERS = (
     ".ssh", ".env", ".gnupg", ".netrc", "credential", "id_rsa", "id_ed25519", ".pem",
-    "/.gemini/", "opencode/auth",
+    "/.gemini/", "opencode/auth", "opencode.db", "opencode/service.json", "mcp_config",
+    "client_secret", "refresh_token", ".token", "/auth.json", "/gh/hosts", "/.docker/config",
 )
+
+# A path that ends in one of these is refused too (`~/.example_env`,
+# `~/.example-token`, `api.key`). Only at the end of a path, so `tokenizer.py` and
+# `local_atomic_envs.py` stay readable.
+SECRET_ENDINGS = ("_env", "_token", "-token", ".key")
+_SECRET_END = re.compile(
+    "(?:" + "|".join(map(re.escape, SECRET_ENDINGS)) + r")(?=$|[\s'\"`;|&()<>])")
 
 
 # A file whose path contains one of these is configuration that a harness or git runs or
@@ -81,7 +90,7 @@ def board_wait_command() -> str:
 
 
 def has_secret(text: str) -> bool:
-    return any(m in text for m in SECRET_MARKERS)
+    return any(m in text for m in SECRET_MARKERS) or bool(_SECRET_END.search(text))
 
 
 def is_config(path: str) -> bool:
@@ -120,6 +129,9 @@ def opencode_permission(roots: list[str], workdir: str | None = None) -> dict:
     ask unless they lie under a root.
     """
     deny = {f"*{m}*": "deny" for m in SECRET_MARKERS}
+    for end in SECRET_ENDINGS:   # a path, or a shell sub-command, that ends there
+        deny.update({f"*{end}": "deny", f"*{end} *": "deny",
+                     f"*{end}\"*": "deny", f"*{end}'*": "deny"})
     real = os.path.realpath(workdir) if workdir else ""
     inside = bool(real) and any(_under(real, os.path.realpath(r)) for r in roots)
     edit: dict = {"*": "allow" if inside else "ask"}

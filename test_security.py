@@ -153,9 +153,30 @@ def test_other_command_lines_ask(command):
     assert m.policy.shell_decision(command) == "ask"
 
 
-@pytest.mark.parametrize("command", ["cat ~/.ssh/id_ed25519", "grep KEY .env", "head ~/.netrc"])
+@pytest.mark.parametrize("command", [
+    "cat ~/.ssh/id_ed25519", "grep KEY .env", "head ~/.netrc", "cat ~/.example_env",
+    "head -c 9 ~/.service_token", "cat ~/.example-token | wc -c",
+    'cat "/run/user/1000/study/agy-0123456789abcdef/mcp_config.json"',
+    "cat ~/.config/app/api.key", "grep -a x ~/.local/share/opencode/opencode.db",
+    "cat ~/.config/gh/hosts.yml", "cat ~/.config/cloud/refresh_token",
+])
 def test_secret_paths_are_refused(command):
     assert m.policy.shell_decision(command) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    "cat notebooks/week06_local_atomic_envs.py", "grep -n tokenizer kapitel3.md",
+    "ls Vorlesung/keynote_folien", "grep -c _env_ notizen.md",
+])
+def test_names_that_only_look_like_secrets_stay_readable(command):
+    assert m.policy.shell_decision(command) == "allow"
+
+
+def test_opencode_refuses_secret_endings_in_reads_and_commands(study, monkeypatch):
+    perm = m.policy.opencode_permission([str(study)], str(study))
+    for key in ("read", "external_directory", "bash"):
+        assert perm[key]["*_env"] == "deny" and perm[key]["*-token *"] == "deny"
+        assert perm[key]["*mcp_config*"] == "deny"
 
 
 def _call(name, **args):
