@@ -784,8 +784,10 @@ without a person. Invariants:
   (owner, 2026-12-16, "close the whole class"): a glob or brace word that may point outside
   the roots (absolute or `~` path, a `..` part, `.*`), a `cd` out of the roots (also `cd`,
   `cd -`, `~user`, and a relative `cd` while `CDPATH` is set), `grep -r` or `diff -r` of a
-  folder outside, `printf -v`, and in agy a `Cwd` or `grep_search` folder outside. A plain
-  read of a named file outside the roots still runs in agy. Before changing a marker or the
+  folder outside (`--from-file` and `--to-file` count by any prefix, as getopt takes them),
+  `printf -v`, and in agy a `grep_search` folder outside. In agy a `Cwd` outside turns an
+  allow into ask, and a refusal stays a refusal (`agy_decision` runs `shell_decision`
+  first). A plain read of a named file outside the roots still runs in agy. Before changing a marker or the
   word check, run `has_secret` and `shell_decision("cat " + path)` over every path under the
   study root: on 2026-12-16 they refused none of 28,115 and asked for none (`/environ` is
   a marker so `/proc/<pid>/environ` stays closed).
@@ -798,7 +800,10 @@ without a person. Invariants:
     (no symlinks, no `CDPATH`) and checks the target as `<folder>/*` under
     `external_directory`. A root that holds the session folder allows folders there only as
     deep as the session folder, so two `cd ..` cannot climb out. The read, grep and glob
-    tools ask outside the same folders.
+    tools ask outside the same folders. opencode's `*` crosses spaces, so a rule like
+    `cat * <root>` also allows `cat .e?v <root>`. When the session folder lies outside the
+    roots (the `$HOME` fallback), `opencode_permission` therefore names a root only without
+    a `*` (`cat <root>`), and such a session asks more often.
   - opencode 2.5.1 matches an edit path **relative to the session folder** when the file is
     inside it (`notiz.md`, `../x` inside a surrounding git repo) and absolute otherwise.
     So `opencode_permission` allows a relative `*` only when the session folder lies in a

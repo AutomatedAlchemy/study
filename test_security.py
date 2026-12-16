@@ -464,6 +464,15 @@ def test_plain_reads_anywhere_and_globs_in_the_roots_still_run_unasked(command, 
     assert m.policy.shell_decision(command, [ROOT], COURSE) == "allow"
 
 
+def test_diff_from_file_and_to_file_count_by_any_prefix(alice):
+    """getopt takes `--from-f` for `--from-file`, with `=` or with the next word."""
+    d = lambda c: m.policy.shell_decision(c, [ROOT], COURSE)
+    for opt in ("--from-f", "--to-fi", "--from-file"):
+        assert d(f"diff -r {opt}=/home/alice x") == "ask", opt
+        assert d(f"diff -r {opt} /home/alice x") == "ask", opt
+    assert d("diff -r --from-f=a b") == "allow"
+
+
 def test_a_cd_counts_only_when_the_shell_cannot_take_cdpath(alice, monkeypatch):
     assert m.policy.shell_decision("cd sub && ls", [ROOT], COURSE) == "allow"
     monkeypatch.setenv("CDPATH", "/home/alice")
@@ -488,6 +497,18 @@ def test_agy_asks_for_a_working_folder_or_search_folder_out_of_the_roots(study, 
     assert d(search(SearchPath=str(root)), roots) == d(search(), roots) == "allow"
     assert d(search(SearchPath=str(notes)), roots) == "allow"        # one file, by name
     assert d({**_call("grep_search", Query="x"), "cwd": str(home)}, roots) == "ask"
+
+
+def test_agy_refuses_a_secret_in_any_working_folder(study):
+    """A `Cwd` out of the roots turns an allow into ask; a refusal stays a refusal."""
+    home, root, course = study
+    roots = [str(root)]
+    d = m.policy.agy_decision
+    run = lambda line, **kw: {**_call("run_command", CommandLine=line, **kw), "cwd": str(course)}
+    for cwd in ("/tmp", str(home), 7):
+        assert d(run("cat ~/.ssh/id_rsa", Cwd=cwd), roots) == "deny", cwd
+        assert d(run("ls", Cwd=cwd), roots) == "ask", cwd
+    assert d(run("ls", Cwd=str(root)), roots) == "allow"
 
 
 def test_a_symlink_to_a_secret_is_refused_by_its_target(tmp_path):
@@ -518,14 +539,38 @@ def test_opencode_never_runs_a_bypass_unasked(command, alice):
     assert _oc_command(_opencode_alice(), command, COURSE) in ("ask", "deny")
 
 
-def test_opencode_rules_are_never_looser_than_shell_decision(alice):
+# opencode's `*` crosses spaces, so a rule that names a root with a `*` also takes a
+# relative word: harmless in a root, a read of the session folder outside the roots.
+ROOT_WORDS = [f"cat .e?v {ROOT}", f"cat {ROOT}/x .e?v", f"grep -r TOKEN . {ROOT}",
+              f"cat {ROOT}/a .e?v {ROOT}/b", f"cat .e?v {ROOT} 2>/dev/null", f"cat {ROOT}/x",
+              f"cat {ROOT}", f"ls {ROOT} 2>/dev/null", f"wc -l {ROOT}/a {ROOT}/b", "ls", "pwd"]
+
+
+@pytest.mark.parametrize("workdir, exceptions", [
+    (COURSE, IN_FOLDER),
+    # The `$HOME` fallback. opencode does not check a `cd` inside the session folder;
+    # after it only bare read-only commands run, which list names and read no file.
+    ("/home/alice", {"cd sub && ls"}),
+])
+def test_opencode_rules_are_never_looser_than_shell_decision(alice, workdir, exceptions):
     """opencode cannot see `*`, `?` or `\\`, so it asks more often; the exceptions
-    read inside the session folder only (IN_FOLDER)."""
-    perm = _opencode_alice()
-    looser = [c for c in HIDDEN_SECRETS + UNNAMED_SECRETS + STILL_UNASKED + sorted(IN_FOLDER)
-              if _oc_command(perm, c, COURSE) == "allow"
-              and m.policy.shell_decision(c, [ROOT], COURSE) != "allow"]
-    assert set(looser) == IN_FOLDER
+    read inside the session folder only."""
+    perm = m.policy.opencode_permission([ROOT], workdir)
+    looser = [c for c in HIDDEN_SECRETS + UNNAMED_SECRETS + STILL_UNASKED + sorted(IN_FOLDER) + ROOT_WORDS
+              if _oc_command(perm, c, workdir) == "allow"
+              and m.policy.shell_decision(c, [ROOT], workdir) != "allow"]
+    assert set(looser) == exceptions
+
+
+def test_opencode_outside_the_roots_names_a_root_only_without_a_wildcard(alice):
+    perm = m.policy.opencode_permission([ROOT], "/home/alice")
+    wait = m.policy.board_wait_command()
+    wild = [p for p, a in perm["bash"].items() if a == "allow" and "*" in p and not p.startswith(wait)]
+    assert wild == []
+    for command in (f"cat .e?v {ROOT}", f"cat {ROOT}/x .e?v", f"grep -r TOKEN . {ROOT}"):
+        assert _oc_command(perm, command, "/home/alice") == "ask", command
+    for command in ("ls", f"cat {ROOT}", f"{wait} 'https://example.invalid/w'"):
+        assert _oc_command(perm, command, "/home/alice") == "allow", command
 
 
 def test_opencode_runs_reads_in_the_roots_and_asks_for_absolute_paths_outside(alice):

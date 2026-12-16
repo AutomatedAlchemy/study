@@ -188,14 +188,18 @@ def opencode_permission(roots: list[str], workdir: str | None = None) -> dict:
             shell[f"{name} *"] = "allow"
     shell[f"{board_wait_command()} *"] = "allow"
     shell["* /*"] = "ask"             # an absolute word, allowed again below in a root
+    # A `*` here also matches relative words (`cat .e?v <root>`), which shell_decision
+    # asks for when the session folder lies outside the roots. There only the exact
+    # forms stay.
     in_root = (lambda name, root: (f"{name} {root}", f"{name} {root} *", f"{name} {root}/*",
-               f"{name} * {root}", f"{name} * {root} *", f"{name} * {root}/*"))
+               f"{name} * {root}", f"{name} * {root} *", f"{name} * {root}/*")
+               if inside else (f"{name} {root}",))
     for root in roots:
         for name in READ_ONLY_COMMANDS:
             for form in in_root(name, root):
                 shell[form] = "allow"
     shell["* /* /*"] = "ask"
-    for ra in roots:
+    for ra in roots if inside else ():
         for rb in roots:
             for name in READ_ONLY_COMMANDS:
                 shell[f"{name} {ra}/* {rb}/*"] = "allow"
@@ -377,9 +381,11 @@ def _recursive_paths(seg: list[str]) -> list[str] | None:
                 recursive = True
             if any(x.startswith(opt) for x in ("regexp", "file")) and seg[0] == "grep":
                 explicit = True
-            if opt in ("from-file", "to-file"):
+            fromto = (seg[0] == "diff" and bool(opt)
+                      and any(x.startswith(opt) for x in ("from-file", "to-file")))
+            if fromto:
                 words.append(value if "=" in a else (args[i + 1] if i + 1 < len(args) else ""))
-            if "=" not in a and opt in _ARG_LONG | {"from-file", "to-file"}:
+            if "=" not in a and (fromto or opt in _ARG_LONG):
                 i += 1
         else:
             for k, ch in enumerate(a[1:]):
@@ -576,13 +582,16 @@ def agy_decision(call: dict, roots: list[str]) -> str:
             return "ask"
         session = os.path.realpath(str(call.get("cwd") or os.getcwd()))
         run_in = args.get("Cwd")
-        if run_in is not None:
-            if not isinstance(run_in, str):
-                return "ask"
+        outside = False
+        if isinstance(run_in, str):
             run_in = os.path.realpath(os.path.join(session, os.path.expanduser(run_in)))
-            if run_in != session and not _in_roots(run_in, roots):
-                return "ask"    # like a `cd` out of the roots
-        return shell_decision(command, roots, run_in or session)
+            outside = run_in != session and not _in_roots(run_in, roots)
+        elif run_in is not None:
+            run_in, outside = None, True
+        # A `Cwd` out of the roots is like a `cd` there: an allow becomes ask, and a
+        # deny stays a deny.
+        decision = shell_decision(command, roots, run_in or session)
+        return "ask" if outside and decision == "allow" else decision
     if name in AGY_READ or name in AGY_WRITE:
         paths = _paths(args, cwd)
         if paths is None:
