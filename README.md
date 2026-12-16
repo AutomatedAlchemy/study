@@ -34,8 +34,9 @@ active one in brackets:
 
 `b` switches to the next backend. An installed one is saved in the registry (top-level
 `engine`) and the menu opens again under it. A missing opencode is offered for install
-(see [Install](#install)). For a missing Claude Code or agy the menu shows one line
-on where to get it; nothing is installed for you.
+(see [Install](#install)); after a no, the next `b` goes on to Claude Code. For a missing
+Claude Code or agy the menu shows one line on where to get it; nothing is installed for
+you.
 
 Which backend a start uses, first match wins: `--engine opencode|claude|gemini` (for
 scripts and the systemd units; never saved), `STUDY_ENGINE` (never saved), the choice

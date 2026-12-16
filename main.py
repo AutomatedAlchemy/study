@@ -3371,7 +3371,9 @@ def _backend_row(active: str, installed: dict) -> str:
     return "  ".join(parts)
 
 
-def _menu_loop(stdscr, data: dict):
+def _menu_loop(stdscr, data: dict, backend_from: "str | None" = None):
+    """`backend_from`: where `b` goes on from, in place of the active backend (run_menu
+    passes opencode after a declined or failed install)."""
     import curses
     curses.curs_set(0)
     stdscr.timeout(200)  # ms poll, so the 10s countdown can tick without a keypress
@@ -3393,7 +3395,7 @@ def _menu_loop(stdscr, data: dict):
     autostart = bool(auto) and bool(workspaces) and any(installed.values())
     interacted = False
     # `b` moves on from here; with no backend at all the first press lands on opencode.
-    backend_cursor = ENGINE if any(installed.values()) else _BACKEND_ORDER[-1]
+    backend_cursor = backend_from or (ENGINE if any(installed.values()) else _BACKEND_ORDER[-1])
     hint = "" if any(installed.values()) else (
         "Kein Backend gefunden. b wählt opencode und bietet die Installation an.")
     start = time.monotonic()
@@ -3721,9 +3723,12 @@ def run_menu() -> int:
 
     _migrate_shortcuts()
     import curses
+    import functools
+    backend_from = None
     while True:
         data = _ensure_default(_load_registry())
-        action, ws = curses.wrapper(_menu_loop, data)
+        action, ws = curses.wrapper(functools.partial(_menu_loop, backend_from=backend_from), data)
+        backend_from = None
         _save_registry(data)  # persist any default change made with 'd'
         if action == "engine" and ws in ENGINES:
             # Saved here, with the registry reloaded under the new backend: its model,
@@ -3742,6 +3747,8 @@ def run_menu() -> int:
                 data["engine"] = "opencode"
                 _save_registry(data)
                 _set_engine("opencode")
+            else:
+                backend_from = "opencode"   # the next `b` goes on to Claude Code, not to this offer again
             continue
         break
     if action == "quit":

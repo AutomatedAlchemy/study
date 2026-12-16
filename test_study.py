@@ -2132,6 +2132,32 @@ def test_after_the_install_the_menu_switches_to_opencode(monkeypatch, tmp_path):
     assert m.ENGINE == "opencode" and m._saved_engine() == "opencode"
 
 
+def test_after_a_declined_install_b_goes_on_to_claude(monkeypatch, tmp_path):
+    """claude and agy installed, opencode missing, agy active: `b` offers the install,
+    the user says no, the next `b` switches to Claude Code instead of offering it again."""
+    import collections
+    monkeypatch.setattr(curses, "curs_set", lambda _: None)
+    monkeypatch.setattr(m, "_init_colors", lambda: collections.defaultdict(int))
+    monkeypatch.setattr(m, "_available_models", lambda: ["standard"])
+    monkeypatch.setattr(m, "_exam_banner_lines", lambda: [])
+    monkeypatch.setattr(m, "_detect_backends",
+                        lambda: {"opencode": False, "claude": True, "gemini": True})
+    monkeypatch.setattr(m, "_needs_konsole_reexec", lambda: False)
+    monkeypatch.setattr(m, "_install_opencode", lambda: False)        # declined
+    monkeypatch.setattr("builtins.input", lambda *a: "")
+    monkeypatch.setattr(m, "ENGINE", "gemini")
+    m._register_workspace(_courses(tmp_path, "a")[0])
+    keys = iter([[ord("b")], [ord("b"), ord("q")], [ord("q")], [ord("q")]])
+    actions = []
+    def fake_wrapper(fn, data):
+        actions.append(fn(MockCursesScreen(next(keys)), data))
+        return actions[-1]
+    monkeypatch.setattr(curses, "wrapper", fake_wrapper)
+    assert m.run_menu() == 0
+    assert actions[:2] == [("install_opencode", None), ("engine", "claude")]
+    assert m._saved_engine() == "claude"
+
+
 # --- one-time cleanup of the old shortcuts -------------------------------------------
 
 def _install_entry(home, entry, script, **over):

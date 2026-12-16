@@ -19,7 +19,9 @@ back and does not overwrite it. Flag and variable never write it; only a menu sw
 open and after an install. The menu's Backend row (`_backend_row`) lists the three with
 `installiert`/`fehlt`; `b` returns an action from `_menu_loop` (`("engine", name)` or
 `("install_opencode", None)`), and `run_menu` saves, calls `_set_engine`, reloads the
-registry and re-enters the menu. No engine swap happens inside curses. With no backend
+registry and re-enters the menu. No engine swap happens inside curses. After a declined
+or failed install `run_menu` opens the next `_menu_loop` with `backend_from="opencode"`, so
+the next `b` goes on to Claude Code and not to the install offer again. With no backend
 there is no autostart countdown. A missing Claude Code or agy gets a hint line only.
 `_install_opencode` asks y/N outside curses, downloads `OPENCODE_INSTALL_URL`
 (`https://opencode.ai/v2/install`) with urllib into a temp file, runs it with bash and
