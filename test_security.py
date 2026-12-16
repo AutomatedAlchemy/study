@@ -36,6 +36,72 @@ def _opencode_config(argv):
     return json.loads(argv[1].split("=", 1)[1])
 
 
+def _oc_match(text, pattern):
+    """opencode 2.5.1's pattern test, read from its binary: `*` and `?` are wildcards that
+    cross `/` and spaces, a trailing ` *` also matches nothing, `\\` counts as `/`."""
+    import re
+    text, pattern = text.replace("\\", "/"), pattern.replace("\\", "/")
+    rx = re.sub(r"[.+^${}()|[\]\\]", lambda x: "\\" + x.group(0), pattern)
+    rx = rx.replace("*", ".*").replace("?", ".")
+    if rx.endswith(" .*"):
+        rx = rx[:-3] + "( .*)?"
+    return re.fullmatch(rx, text, re.S) is not None
+
+
+def _oc(rules, text):
+    """opencode's action for one sub-command or resource: the last matching rule wins."""
+    action = None
+    for pattern, act in rules.items():
+        if _oc_match(text, pattern):
+            action = act
+    return action
+
+
+def _oc_split(command):
+    out, cur, quote, i = [], "", None, 0
+    while i < len(command):
+        ch = command[i]
+        if quote:
+            cur += ch
+            quote = None if ch == quote else quote
+        elif ch in "\"'":
+            quote, cur = ch, cur + ch
+        elif ch == "\\" and i + 1 < len(command):
+            cur, i = cur + command[i:i + 2], i + 1
+        elif ch == "&" and (cur.endswith((">", "<")) or command.startswith("&>", i)):
+            cur += ch
+        elif command.startswith(("&&", "||"), i):
+            out, cur, i = out + [cur], "", i + 1
+        elif ch in ";|&":
+            out, cur = out + [cur], ""
+        else:
+            cur += ch
+        i += 1
+    return [s.strip() for s in out + [cur] if s.strip()]
+
+
+def _oc_command(perm, command, workdir):
+    """How opencode 2.5.1 checks a shell command line, as tested live: per sub-command
+    the bash rules on its raw text; a `cd` to one plain target is resolved against the
+    session folder (no symlinks, no CDPATH) and checked as `<folder>/*` under
+    external_directory when it lies outside the session folder."""
+    import os
+    worst = "allow"
+    for sub in _oc_split(command):
+        words = sub.split(" ")
+        if (words[0] == "cd" and len(words) == 2 and words[1] != "-"
+                and not any(c in words[1] for c in "$`{\"'\\<>~")):
+            path = os.path.normpath(os.path.join(workdir, os.path.expanduser(words[1])))
+            if path == workdir or path.startswith(workdir + "/"):
+                continue
+            action = _oc(perm["external_directory"], path + "/*") or "ask"
+        else:
+            action = _oc(perm["bash"], sub) or "ask"
+        if action == "deny" or (action == "ask" and worst == "allow"):
+            worst = action
+    return worst
+
+
 def test_interactive_claude_runs_in_auto_mode(tmp_path):
     argv = m._backend_launch("prompt", str(tmp_path))
     assert argv[0] == "claude"
@@ -87,13 +153,13 @@ def test_interactive_opencode_allows_reads_and_root_edits_and_asks_for_the_rest(
     assert shell[f"{m.policy.board_wait_command()} *"] == "allow"
     for name in ("python3 *", "curl *", "sed *", "find *", "sort *", "rm *"):
         assert name not in shell
-    # last match wins: the redirect rule after every allow, the secret denies at the end
-    allows = [i for i, k in enumerate(keys) if shell[k] == "allow"]
-    endings = [i for i, k in enumerate(keys) if k.endswith(("2>/dev/null", "2>&1"))]
-    assert shell["cat * 2>/dev/null"] == shell["ls 2>&1"] == "allow"
-    assert keys.index("*>*") > max(set(allows) - set(endings)) and shell["*>*"] == "ask"
-    assert min(endings) > keys.index("*>*") and shell["*>*"] == "ask"
-    assert keys.index("*>*>*") > max(endings) and shell["*>*>*"] == "ask"
+    # last match wins: a redirect asks, the two stderr endings run, the secrets are refused
+    assert _oc(shell, "cat notes.md 2>/dev/null") == _oc(shell, "ls 2>&1") == "allow"
+    assert _oc(shell, f"cat {root}/x.md 2>/dev/null") == "allow"
+    for text in ("head f > out", "cat f 2>/dev/null > x", "cat f 2>&1 >out",
+                 f"cat {root}/x.md > out", f"cat {root}/x.md /etc/x 2>/dev/null"):
+        assert _oc(shell, text) == "ask", text
+    assert _oc(shell, "cat ~/.ssh/id_x") == _oc(shell, f"cat {root}/.ssh/x") == "deny"
     assert shell["*.ssh*"] == "deny" and keys.index("*.ssh*") > keys.index("*>*>*")
     assert perm["read"]["*.env*"] == "deny" and perm["read"]["*"] == "allow"
 
@@ -120,7 +186,7 @@ WAIT = str(m.policy.BOARD_WAIT)
 @pytest.mark.parametrize("command", [
     "grep -n 'x' f | head -20",
     "grep -n \"Datenanalyse\" ~/Notizen/Termine.md | head; ls Lernloops/Datenanalyse/; tail -40 todo.md",
-    "cd /tmp && cat a.txt || echo fehlt",
+    "cd Kurs && cat a.txt || echo fehlt",
     'grep "f(x) > 0" notes.md',
     "date +%F",
     f'python3 {WAIT} "https://board.probable.work/b/abc/wait?t=x"',
@@ -130,8 +196,8 @@ WAIT = str(m.policy.BOARD_WAIT)
     "ls 2>/dev/null && tail -3 todo.md 2>&1",
     'grep " 2>/dev/null; rm x" f',
 ])
-def test_read_only_command_lines_run_unasked(command):
-    assert m.policy.shell_decision(command) == "allow"
+def test_read_only_command_lines_run_unasked(command, tmp_path):
+    assert m.policy.shell_decision(command, [str(tmp_path)], str(tmp_path)) == "allow"
 
 
 @pytest.mark.parametrize("command", [
@@ -336,3 +402,150 @@ def test_engine_rule_puts_the_wait_helper_in_place_of_curl(engine, monkeypatch):
     rule = m._board_engine_rule()
     assert m.policy.board_wait_command() in rule
     assert "statt der Curl-Schleife" in rule and "curl --" not in rule
+
+
+# The bypasses below ran unasked before 2026-12-16: quotes and backslashes hid a secret
+# name, a `cd` or a glob reached a secret without naming it, a recursive read found it.
+ROOT = "/home/alice/Studium"
+COURSE = ROOT + "/Lernloops/Chemie"
+
+
+@pytest.fixture
+def alice(monkeypatch):
+    monkeypatch.setenv("HOME", "/home/alice")
+    monkeypatch.delenv("CDPATH", raising=False)
+
+
+HIDDEN_SECRETS = [
+    'cat .e""nv', "cat /proc/self/'environ'", "cat ~/.example_e''nv", "cat .e\\nv",
+    "cat /proc/self/envir\\on", "cat /proc/self/{environ,x}", "cat {.e,x}nv",
+    'head -c 99 ~/.config/g"h"/hosts.yml', "date -f/proc/self/envir\\on",
+    "wc --files0-from=/proc/self/envir\\on", 'grep -r x ~/.s"s"h', "cat .gemini/oauth_creds.json",
+]
+
+UNNAMED_SECRETS = [
+    "cd /proc/self && cat environ", "cd ~/.config/gh && cat hosts.yml",
+    "cd /home/alice/.docker && cat config.json", "cd && cat .e?v", "cd - && cat x",
+    "cd .. && cd .. && cd .. && cat .e?v", "cd ../../.. && ls", "cd /tmp && cat a.txt || echo fehlt",
+    "cd ~ && ls", "cd ~bob && ls", "cd -P /home/alice && ls",
+    "cat /proc/self/env*", "cat /proc/self/envir?n", "head /proc/1/env[i]ron", "cat ~/.e?v",
+    "cat ~/.config/gh/host*", "cat ../../../.e?v", 'cat ""/proc/self/env*', "cat {,x}/proc/self/env*",
+    "ls /home/alice/*", "cat /home/alice/notes/*.md", "cat x{1..3}",
+    "grep -r x {..,.}/{..,.}/{..,.}", "cat .{.,}/.{.,}/.{.,}/*", "cat {..,x}/{..,x}/{..,x}/*",
+    "grep -r . /proc/self/", "grep -R x /home/alice", "grep --recursive x ~",
+    "grep --rec x /home/alice", "grep -d recurse x /home/alice", "grep -r -f p.txt /home/alice",
+    "diff -r /home/alice/a /home/alice/b", "grep -rn x ../../..",
+    "printf -v CDPATH %s /home/alice/.config; cd gh && cat host*", "printf -v PATH x; cat notes.md",
+]
+
+STILL_UNASKED = [
+    "grep -n Datenanalyse /home/alice/notes/termine.md", 'grep -n "Thema" notes.md',
+    "head -20 /home/alice/notes/termine.md", "ls -la /home/alice/notes/", "ls *.md", "grep x *.md",
+    "cat notes.md", "cat sub/*.md", f"cat {ROOT}/Lernloops/Physik/*.md", f"grep -rn x {ROOT}",
+    "grep -rn x . 2>&1 | head -5", "grep -rn x", "cd sub && ls",
+    f"cd {ROOT}/Lernloops/Physik && cat *.md", "cd ../Physik && cat x.md", "cd .. && ls",
+    "cat ../Physik/x.md", "printf '%s\\n' a b", f"ls -l {ROOT}/x",
+    f"cat '{ROOT}/Lernloops/Mathe [WS]/Blatt 1..3.pdf'",   # `..` inside a name stays free
+]
+
+
+@pytest.mark.parametrize("command", HIDDEN_SECRETS)
+def test_a_secret_name_hidden_by_quotes_backslashes_or_braces_is_refused(command, alice):
+    assert m.policy.shell_decision(command, [ROOT], COURSE) == "deny"
+
+
+@pytest.mark.parametrize("command", UNNAMED_SECRETS)
+def test_a_cd_glob_or_recursive_read_out_of_the_roots_asks(command, alice):
+    assert m.policy.shell_decision(command, [ROOT], COURSE) == "ask"
+
+
+@pytest.mark.parametrize("command", STILL_UNASKED)
+def test_plain_reads_anywhere_and_globs_in_the_roots_still_run_unasked(command, alice):
+    assert m.policy.shell_decision(command, [ROOT], COURSE) == "allow"
+
+
+def test_a_cd_counts_only_when_the_shell_cannot_take_cdpath(alice, monkeypatch):
+    assert m.policy.shell_decision("cd sub && ls", [ROOT], COURSE) == "allow"
+    monkeypatch.setenv("CDPATH", "/home/alice")
+    assert m.policy.shell_decision("cd sub && ls", [ROOT], COURSE) == "ask"
+    assert m.policy.shell_decision("CDPATH=/home/alice; cd sub", [ROOT], COURSE) == "ask"
+
+
+def test_agy_asks_for_a_working_folder_or_search_folder_out_of_the_roots(study, tmp_path):
+    home, root, course = study
+    roots = [str(root)]
+    d = m.policy.agy_decision
+    run = lambda line, **kw: {**_call("run_command", CommandLine=line, **kw), "cwd": str(course)}
+    assert d(run("ls *.md"), roots) == d(run('grep -n "Thema" notes.md'), roots) == "allow"
+    assert d(run("ls *.md", Cwd=str(home)), roots) == "ask"
+    assert d(run("ls *.md", Cwd=str(root / "Lernloops")), roots) == "allow"
+    assert d(run("cat .e?v", Cwd=".."), roots) == "allow"           # still in the root
+    assert d(run("cat x", Cwd=7), roots) == "ask"
+    notes = tmp_path / "notes.md"
+    notes.write_text("x")
+    search = lambda **kw: {**_call("grep_search", Query="x", **kw), "cwd": str(course)}
+    assert d(search(SearchPath=str(home)), roots) == "ask"
+    assert d(search(SearchPath=str(root)), roots) == d(search(), roots) == "allow"
+    assert d(search(SearchPath=str(notes)), roots) == "allow"        # one file, by name
+    assert d({**_call("grep_search", Query="x"), "cwd": str(home)}, roots) == "ask"
+
+
+def test_a_symlink_to_a_secret_is_refused_by_its_target(tmp_path):
+    secret = tmp_path / "home" / ".example_env"
+    secret.parent.mkdir()
+    secret.write_text("x")
+    (tmp_path / "notes").symlink_to(secret)
+    assert m.policy.shell_decision("cat notes", [str(tmp_path)], str(tmp_path)) == "deny"
+
+
+def _opencode_alice():
+    return m.policy.opencode_permission([ROOT], COURSE)
+
+
+# opencode reads `\` as `/` and cannot see a glob, so these read inside the session
+# folder unasked; bash 5.2 and later never match `..` with `.*`.
+IN_FOLDER = {"cat .e\\nv", "cat .*/.e?v", "ls -d .*"}
+
+
+@pytest.mark.parametrize("command", sorted(set(HIDDEN_SECRETS + UNNAMED_SECRETS) - IN_FOLDER) + [
+    "cat .\\./.\\./.\\./.e\\nv", "cat .\\\n./.\\\n./x", "date -uRf/home/alice/x",
+    "cd /home/alice/notes 2>/dev/null && cat x", "if cd /home/alice; then cat .e?v; fi",
+    "cat\t/proc/self/env*", "head -n 9</proc/self/envi*", f"cat {ROOT}/x /proc/self/env* 2>/dev/null",
+    f"cat /proc/self/env* {ROOT}/x", f"cat {ROOT}/a /home/alice/.e?v {ROOT}/b",
+    f"cd {ROOT}/Lernloops && cd .. && cat .e?v",
+])
+def test_opencode_never_runs_a_bypass_unasked(command, alice):
+    assert _oc_command(_opencode_alice(), command, COURSE) in ("ask", "deny")
+
+
+def test_opencode_rules_are_never_looser_than_shell_decision(alice):
+    """opencode cannot see `*`, `?` or `\\`, so it asks more often; the exceptions
+    read inside the session folder only (IN_FOLDER)."""
+    perm = _opencode_alice()
+    looser = [c for c in HIDDEN_SECRETS + UNNAMED_SECRETS + STILL_UNASKED + sorted(IN_FOLDER)
+              if _oc_command(perm, c, COURSE) == "allow"
+              and m.policy.shell_decision(c, [ROOT], COURSE) != "allow"]
+    assert set(looser) == IN_FOLDER
+
+
+def test_opencode_runs_reads_in_the_roots_and_asks_for_absolute_paths_outside(alice):
+    perm = _opencode_alice()
+    for command in ("ls *.md", "grep x *.md", "cat notes.md 2>/dev/null", "cd sub && ls",
+                    "grep -rn x . 2>&1 | head -5", f"cat {ROOT}/Lernloops/Physik/x.md",
+                    f"grep -rn x {ROOT}", f"cd {ROOT}/Lernloops/Physik && cat x.md",
+                    "cd ../Physik && cat x.md", f"ls -l {ROOT}/x"):
+        assert _oc_command(perm, command, COURSE) == "allow", command
+    # opencode cannot tell `x*` from `x`, nor a quoted word from its content
+    for command in ("grep -n Datenanalyse /home/alice/notes/termine.md",
+                    'grep -n "Thema" notes.md', "cat ../Physik/x.md", "cd .. && ls"):
+        assert _oc_command(perm, command, COURSE) == "ask", command
+
+
+def test_opencode_allows_folders_of_a_root_only_as_deep_as_the_session_folder(alice):
+    ext = _opencode_alice()["external_directory"]
+    assert _oc(ext, f"{ROOT}/Lernloops/Physik/*") == "allow"
+    assert _oc(ext, f"{ROOT}/Lernloops/*") == _oc(ext, f"{ROOT}/*") == "ask"
+    assert _oc(ext, "/home/alice/notes/*") == "ask"
+    assert _oc(ext, f"{ROOT}/Lernloops/Physik/.ssh/*") == "deny"
+    elsewhere = m.policy.opencode_permission([ROOT], "/home/alice/Kurs")["external_directory"]
+    assert _oc(elsewhere, f"{ROOT}/*") == "allow"

@@ -17,13 +17,19 @@ Everything else asks: other commands, redirects (`>`) other than a trailing
 search, writes outside the root. Paths that look like secrets (SECRET_MARKERS
 anywhere, SECRET_ENDINGS at the end) are refused. In a shell command a word with a
 SECRET_ENDING is refused when it looks like a path and asks when it is bare, because a
-bare word may be a search term. Claude Code gets the same from its auto mode and is not configured here.
+bare word may be a search term. Words are checked again after quote removal and brace
+expansion. A command that may reach a secret without naming it asks: a glob or brace
+word that may point outside the roots, a `cd` out of them, a recursive `grep` or `diff`
+of a folder outside, `printf -v`. Claude Code gets the same from its auto mode and is not configured here.
 
 opencode takes these as pattern rules (`opencode_permission`), last match wins. Tested
 on opencode 2.5.1 against a fake model (2026-12-16): it checks a shell command per
 sub-command (`;`, `|`, `&&`, newline, `$()`, backticks, subshells, `X=1 cmd`), but a
 redirect stays part of the sub-command's text, so the `*>*` rule asks for it. The
 two stderr endings are allowed after it, and `*>*>*` asks again for a second redirect.
+It matches the raw text with `\\` read as `/`, so it cannot see a glob, quote removal or
+a backslash: it asks for absolute paths outside the roots and for quotes. A `cd` it
+resolves goes to `external_directory` instead. It never checks a bare `X=1` or `export`.
 agy gets the same decisions from its PreToolUse hook agy_hook.py, which calls
 `agy_decision` and sends "ask" as `force_ask`. The session runs in agy's auto mode,
 because agy 1.5.31/1.5.32 still prompts in default mode after the hook allowed a call
@@ -31,6 +37,7 @@ because agy 1.5.31/1.5.32 still prompts in default mode after the hook allowed a
 """
 from __future__ import annotations
 
+import fnmatch
 import os
 import re
 import shlex
@@ -145,6 +152,8 @@ def opencode_permission(roots: list[str], workdir: str | None = None) -> dict:
             shell_ask[f"*{end}{after}"] = "ask"
             for before in ("/", " .", "\".", "'."):
                 shell_deny[f"*{before}*{end}{after}"] = "deny"
+    # A marker that starts with `/` also asks at the start of a word (`cat environ`).
+    word_ask = {f"* {m[1:]}*": "ask" for m in SECRET_MARKERS if m.startswith("/")}
     real = os.path.realpath(workdir) if workdir else ""
     inside = bool(real) and any(_under(real, os.path.realpath(r)) for r in roots)
     edit: dict = {"*": "allow" if inside else "ask"}
@@ -155,25 +164,82 @@ def opencode_permission(roots: list[str], workdir: str | None = None) -> dict:
         edit.update({f"*{m}*": "ask" for m in CONFIG_MARKERS})
         edit.update({f"{m[1:]}*": "ask" for m in CONFIG_MARKERS})
     edit.update(path_deny)
+    # opencode checks a `cd` target, and a file or folder of its read, grep, glob and
+    # edit tools outside the session folder, here as `<folder>/*`. It resolves every
+    # `cd` of a command line against the session folder, so `cd ../x; cd ../../y` could
+    # climb out of a root while each check stays inside. A root that holds the session
+    # folder therefore allows only folders at least as deep as the session folder.
+    outside: dict = {"*": "ask"}
+    for root in roots:
+        depth = 0
+        if inside and _under(real, root) and real != root:
+            depth = len(os.path.relpath(real, root).split(os.sep))
+        outside[root + "/*" * (depth + 1)] = "allow"
+    outside.update(path_deny)
+    # opencode matches the raw text of each sub-command. A pattern cannot tell `*` or `?`
+    # from other characters and reads `\` as `/`, so a glob is invisible. So every
+    # absolute word asks unless it lies in a root (`* /*`), and quotes, `~`, `..`, `[`,
+    # `{`, `<`, `$`, a tab and any `cd` the scanner hands over as text ask. Each pattern
+    # holds once in a dict, so a repeated rule gets a spare `*`.
     shell: dict = {"*": "ask"}
     for name in READ_ONLY_COMMANDS:
         shell[name] = "allow"
-        shell[f"{name} *"] = "allow"
+        if inside:
+            shell[f"{name} *"] = "allow"
     shell[f"{board_wait_command()} *"] = "allow"
-    shell["*>*"] = "ask"
+    shell["* /*"] = "ask"             # an absolute word, allowed again below in a root
+    in_root = (lambda name, root: (f"{name} {root}", f"{name} {root} *", f"{name} {root}/*",
+               f"{name} * {root}", f"{name} * {root} *", f"{name} * {root}/*"))
+    for root in roots:
+        for name in READ_ONLY_COMMANDS:
+            for form in in_root(name, root):
+                shell[form] = "allow"
+    shell["* /* /*"] = "ask"
+    for ra in roots:
+        for rb in roots:
+            for name in READ_ONLY_COMMANDS:
+                shell[f"{name} {ra}/* {rb}/*"] = "allow"
+                shell[f"{name} * {ra}/* {rb}/*"] = "allow"
+    shell["* /* /* /*"] = "ask"
+    shell["*>*"] = "ask"              # the rules above also match a redirect
     for name in READ_ONLY_COMMANDS:   # a trailing stderr redirect only
         for end in STDERR_ENDINGS:
             shell[f"{name} {end}"] = "allow"
-            shell[f"{name} * {end}"] = "allow"
+            if inside:
+                shell[f"{name} * {end}"] = "allow"
+    shell["* /*>*"] = "ask"
+    for root in roots:
+        for name in READ_ONLY_COMMANDS:
+            for end in STDERR_ENDINGS:
+                for form in in_root(name, root):
+                    if not form.endswith(" *"):
+                        shell[f"{form} {end}"] = "allow"
+    shell["* /* /*>*"] = "ask"
     shell["*>*>*"] = "ask"            # a second redirect in front of the ending
+    # `\` reads as `/`, so `.\.` (bash: `..`) shows as `./.`; a backslash before a
+    # newline joins two lines in bash. An absolute path glued to an option (`=/x`,
+    # `-f/x`) has no space before its `/`; `date -f` prints the lines of the file it
+    # reads. `printf -v` sets a variable such as PATH or CDPATH.
+    for mark in ("\"", "'", "~", "..", "./.", "=/", "[", "{", "<", "$", "`", "\t", "\n"):
+        shell[f"*{mark}*"] = "ask"
+    for form in ("* -?/*", "date *f/*", "printf *-v*"):
+        shell[form] = "ask"
+    wait = board_wait_command()
+    shell[f"{wait} **"] = "allow"      # its URL stands in quotes
+    for mark in (">", "<", "$", "`", "\n"):
+        shell[f"{wait} *{mark}*"] = "ask"
+    # opencode hands a `cd` over as text only when it cannot resolve the target (none,
+    # `-`, `$x`, a brace or a redirect after it); `cd *` above is the allow's own key.
+    shell["cd*"] = "ask"
     shell.update(shell_ask)
     shell.update(shell_deny)
+    shell.update(word_ask)
     shell.update(deny)
     return {
         "read": {"*": "allow", **path_deny},
         "edit": edit,
         "bash": shell,
-        "external_directory": {"*": "allow", **path_deny},
+        "external_directory": outside,
         "webfetch": "ask",
         "websearch": "ask",
     }
@@ -199,11 +265,212 @@ _STDERR_END = re.compile(
     r"(?<=\S) (?:" + "|".join(map(re.escape, STDERR_ENDINGS)) + r")(?=\s*(?:$|;|\|\||\||&&))")
 
 
-def shell_decision(command: str) -> str:
-    """"allow", "ask" or "deny" for one shell command line, the way the opencode
-    rules decide it: every sub-command must be a read-only command or board_wait.py,
-    with no redirect (a trailing `2>/dev/null` or `2>&1` excepted), substitution,
-    background job or variable expansion."""
+def _brace_words(word: str, limit: int = 64) -> list[str] | None:
+    """The words bash makes of `word` by brace expansion (`a{b,c}` -> `ab`, `ac`);
+    `[word]` without one, None for a sequence (`{1..3}`) or more than `limit` words."""
+    i = 0
+    while i < len(word):
+        if word[i] != "{":
+            i += 1
+            continue
+        depth, commas, end = 0, [], -1
+        for j in range(i, len(word)):
+            if word[j] == "{":
+                depth += 1
+            elif word[j] == "}":
+                depth -= 1
+                if depth == 0:
+                    end = j
+                    break
+            elif word[j] == "," and depth == 1:
+                commas.append(j)
+        if end < 0 or not commas:
+            if end > 0 and ".." in word[i:end]:
+                return None
+            i += 1          # a lone `{` or `{x}` stays as it is
+            continue
+        out: list[str] = []
+        for a, b in zip([i] + commas, commas + [end]):
+            more = _brace_words(word[:i] + word[a + 1:b] + word[end + 1:], limit)
+            if more is None:
+                return None
+            out.extend(more)
+            if len(out) > limit:
+                return None
+        return out
+    return [word]
+
+
+def _secret_word(word: str) -> str | None:
+    """"deny" or "ask" for one shell word after quote removal, None when it is fine."""
+    if any(m in word for m in SECRET_MARKERS):
+        return "deny"
+    path_like = "/" in word or word.startswith((".", "~"))
+    if word.endswith(SECRET_ENDINGS):
+        return "deny" if path_like else "ask"
+    if any(m in "/" + word for m in SECRET_MARKERS):
+        # `environ`, `.gemini/x`: a marker that starts with `/`, here at the word start
+        return "deny" if "/" in word else "ask"
+    return None
+
+
+def _in_roots(path: str, roots: list[str]) -> bool:
+    return any(_under(path, r) for r in roots)
+
+
+def _outside(word: str, cwds: set[str], roots: list[str]) -> bool:
+    """True when a glob, brace or recursive word may reach outside the roots: an
+    absolute or `~` path not under a root, `..`, a part that can match `..` (`.*`),
+    or a relative path while one possible working folder lies outside."""
+    if ".." in word.split("/"):
+        return True
+    if word.startswith("~"):
+        if word != "~" and not word.startswith("~/"):
+            return True     # ~user, ~+, ~-
+        word = os.path.expanduser("~") + word[1:]
+    parts = word.split("/")
+    fixed: list[str] = []
+    for part in parts:
+        if any(ch in part for ch in "*?[{"):
+            break
+        fixed.append(part)
+    for part in parts[len(fixed):]:
+        if part[:1] in (".", "[") and fnmatch.fnmatchcase("..", part):
+            return True     # some shells let `.*` match `..`
+    prefix = "/".join(fixed)
+    if word.startswith("/"):
+        bases = [prefix or "/"]
+    else:
+        bases = [os.path.join(c, prefix) for c in cwds]
+    return not all(_in_roots(os.path.realpath(b), roots) for b in bases)
+
+
+_RECURSE = {"grep": ("rRd", "efmABCDd", ("recursive", "dereference-recursive", "directories")),
+            "diff": ("r", "xXSIFLDCUW", ("recursive",))}
+_ARG_LONG = {"regexp", "file", "max-count", "after-context", "before-context", "context",
+             "devices", "directories", "label", "include", "exclude", "exclude-from",
+             "exclude-dir", "binary-files", "group-separator", "exclude-from", "ignore-matching-lines",
+             "show-function-line", "label", "unidirectional-new-file", "starting-file"}
+
+
+def _recursive_paths(seg: list[str]) -> list[str] | None:
+    """The folders a recursive `grep` or `diff` reads (`.` without one); None when the
+    command does not recurse. Long options count by any prefix (`--rec`), as getopt
+    takes them, and `-d`/`--directories` in any form counts as recursive."""
+    rule = _RECURSE.get(seg[0])
+    if rule is None:
+        return None
+    short_rec, short_arg, long_rec = rule
+    recursive, explicit, done = False, False, False
+    words: list[str] = []
+    args = seg[1:]
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if done or a == "-" or not a.startswith("-"):
+            words.append(a)
+        elif a == "--":
+            done = True
+        elif a.startswith("--"):
+            opt, _, value = a[2:].partition("=")
+            if any(x.startswith(opt) for x in long_rec):
+                recursive = True
+            if any(x.startswith(opt) for x in ("regexp", "file")) and seg[0] == "grep":
+                explicit = True
+            if opt in ("from-file", "to-file"):
+                words.append(value if "=" in a else (args[i + 1] if i + 1 < len(args) else ""))
+            if "=" not in a and opt in _ARG_LONG | {"from-file", "to-file"}:
+                i += 1
+        else:
+            for k, ch in enumerate(a[1:]):
+                if ch in short_rec:
+                    recursive = True
+                if ch in short_arg:
+                    if seg[0] == "grep" and ch in "ef":
+                        explicit = True
+                    if k == len(a) - 2:
+                        i += 1      # the value is the next word
+                    break
+        i += 1
+    if not recursive:
+        return None
+    if seg[0] == "grep" and not explicit:
+        words = words[1:]           # the pattern
+    return words or ["."]
+
+
+def _cd(seg: list[str], cwds: set[str], roots: list[str]) -> bool:
+    """Check a `cd` against the roots and add where it may lead to `cwds`; False when
+    it asks: no target, `-`, a glob or brace, `~user`, CDPATH, or a target outside."""
+    args = seg[1:]
+    while args and re.fullmatch(r"-[LPe@]+", args[0]):
+        args = args[1:]
+    if args[:1] == ["--"]:
+        args = args[1:]
+    if len(args) != 1 or args[0] in ("", "-") or any(ch in args[0] for ch in "*?[{"):
+        return False
+    target = args[0]
+    if target.startswith("~"):
+        if target != "~" and not target.startswith("~/"):
+            return False
+        target = os.path.expanduser("~") + target[1:]
+    elif not target.startswith("/") and os.environ.get("CDPATH"):
+        return False
+    found = set()
+    for c in cwds:
+        joined = os.path.join(c, target)
+        found.update({os.path.normpath(joined), os.path.realpath(joined)})
+    if not all(_in_roots(p, roots) and _in_roots(os.path.realpath(p), roots) for p in found):
+        return False
+    cwds.update(found)  # the cd may fail or run in a pipe, so the old folders stay
+    return True
+
+
+def _segment(seg: list[str], cwds: set[str], roots: list[str]) -> str:
+    """"allow" or "ask" for one read-only sub-command (secrets are checked before)."""
+    if seg[0] == "cd":
+        return "allow" if _cd(seg, cwds, roots) else "ask"
+    for tok in seg[1:]:
+        words = _brace_words(tok)
+        if words is None:
+            return "ask"
+        globbed = len(words) > 1 or words != [tok]
+        for word in words:
+            if (globbed or any(ch in word for ch in "*?[")) and _outside(word, cwds, roots):
+                return "ask"
+    paths = _recursive_paths(seg)
+    if paths and any(_outside(p, cwds, roots) or not _in_roots(
+            os.path.realpath(p if p.startswith("/") else os.path.join(c, os.path.expanduser(p))),
+            roots) for p in paths for c in cwds):
+        return "ask"
+    return "allow"
+
+
+def _symlink_secret(seg: list[str], cwds: set[str]) -> bool:
+    """True when a word names an existing link whose target looks like a secret."""
+    for tok in seg[1:]:
+        if tok.startswith("-") or any(ch in tok for ch in "*?[{"):
+            continue
+        for c in cwds:
+            path = os.path.join(c, os.path.expanduser(tok))
+            if os.path.lexists(path):
+                real = os.path.realpath(path)
+                if real != os.path.abspath(path) and has_secret(real):
+                    return True
+    return False
+
+
+def shell_decision(command: str, roots: list[str] | None = None,
+                   cwd: str | None = None) -> str:
+    """"allow", "ask" or "deny" for one shell command line run in `cwd` (default: this
+    process's folder); `roots` from `edit_roots`. Every sub-command must be a read-only
+    command or board_wait.py, with no redirect (a trailing `2>/dev/null` or `2>&1`
+    excepted), substitution, background job or variable expansion.
+
+    Secrets are checked in the raw text and in each word after quote removal and brace
+    expansion, so `.e""nv` and `{.e,x}nv` count as `.env`. Reads may go anywhere, but
+    a glob or brace word, a `cd` and a recursive `grep`/`diff` ask when they may reach
+    outside the roots: a secret file then has no name in the command."""
     if any(m in command for m in SECRET_MARKERS):
         return "deny"
     words = [w for w in _SHELL_WORD.findall(command) if w.endswith(SECRET_ENDINGS)]
@@ -227,15 +494,29 @@ def shell_decision(command: str) -> str:
         tokens = list(lexer)
     except ValueError:
         return "ask"
+    punct = set(";|&()<>")
+    for tok in tokens:
+        if tok == _STDERR_MARK or (tok and set(tok) <= punct):
+            continue
+        words = _brace_words(tok)
+        for word in words or [tok]:
+            found = _secret_word(word)
+            if found == "deny":
+                return "deny"
+            if found:
+                return "ask"
     segments: list[list[str]] = [[]]
     for tok in tokens:
         if tok in _SEPARATORS:
             segments.append([])
-        elif set(tok) <= set(";|&()<>"):
+        elif set(tok) <= punct:
             return "ask"        # redirects, subshells, `&`, `;;`, `|&` and the like
         else:
             segments[-1].append(tok)
+    roots = [os.path.realpath(r) for r in roots or [] if r]
+    cwds = {os.path.realpath(cwd or os.getcwd())}
     wait = str(BOARD_WAIT)
+    decision = "allow"
     for seg in segments:
         if seg and seg[-1] == _STDERR_MARK:
             seg = seg[:-1]
@@ -245,12 +526,18 @@ def shell_decision(command: str) -> str:
             return "ask"
         if "=" in seg[0]:
             return "ask"        # VAR=value cmd
+        if seg[0] == "printf" and any(w.startswith("-v") for w in seg[1:]):
+            return "ask"        # `printf -v PATH x` sets a variable
         if seg[0] in READ_ONLY_COMMANDS:
+            if _symlink_secret(seg, cwds):
+                return "deny"
+            if _segment(seg, cwds, roots) == "ask":
+                decision = "ask"
             continue
         if seg[:2] == ["python3", wait] and len(seg) >= 3:
             continue
         return "ask"
-    return "allow"
+    return decision
 
 
 def _paths(args: dict, cwd: str) -> list[str] | None:
@@ -285,13 +572,28 @@ def agy_decision(call: dict, roots: list[str]) -> str:
     cwd = str(call.get("cwd") or args.get("Cwd") or os.getcwd())
     if name in AGY_SHELL:
         command = args.get("CommandLine")
-        return shell_decision(command) if isinstance(command, str) else "ask"
+        if not isinstance(command, str):
+            return "ask"
+        session = os.path.realpath(str(call.get("cwd") or os.getcwd()))
+        run_in = args.get("Cwd")
+        if run_in is not None:
+            if not isinstance(run_in, str):
+                return "ask"
+            run_in = os.path.realpath(os.path.join(session, os.path.expanduser(run_in)))
+            if run_in != session and not _in_roots(run_in, roots):
+                return "ask"    # like a `cd` out of the roots
+        return shell_decision(command, roots, run_in or session)
     if name in AGY_READ or name in AGY_WRITE:
         paths = _paths(args, cwd)
         if paths is None:
             return "ask"
         if any(has_secret(p) for p in paths):
             return "deny"
+        if name == "grep_search":
+            # it searches a folder recursively; outside the roots a secret has no name
+            where = paths or [os.path.realpath(cwd)]
+            if any(not os.path.isfile(p) and not _in_roots(p, roots) for p in where):
+                return "ask"
         if name in AGY_READ:
             return "allow"
         if not paths or any(is_config(p) for p in paths):

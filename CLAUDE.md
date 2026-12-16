@@ -773,11 +773,27 @@ without a person. Invariants:
   and the rest ask. In a shell command a word with a `SECRET_ENDING` is refused when it looks
   like a path (`/` in it, or a leading `.` or `~`) and asks when it is bare (`grep eos_token
   x.py`; a refusal cannot be approved). opencode's glob cannot see word boundaries, so there a
-  `/` or ` .` earlier in the same sub-command also refuses (`grep x src/ ml_env`). Before
-  adding a marker, run `has_secret` over every path under the study root: on 2026-12-16 it
-  refused none of 28,116 (`/environ` is a marker so
-  `/proc/<pid>/environ` stays closed).
+  `/` or ` .` earlier in the same sub-command also refuses (`grep x src/ ml_env`). Each word
+  is also checked after quote removal and brace expansion, so `.e""nv`, `envir\on` and
+  `{.e,x}nv` are refused. A command can reach a secret without naming it, so these ask
+  (owner, 2026-12-16, "close the whole class"): a glob or brace word that may point outside
+  the roots (absolute or `~` path, a `..` part, `.*`), a `cd` out of the roots (also `cd`,
+  `cd -`, `~user`, and a relative `cd` while `CDPATH` is set), `grep -r` or `diff -r` of a
+  folder outside, `printf -v`, and in agy a `Cwd` or `grep_search` folder outside. A plain
+  read of a named file outside the roots still runs in agy. Before changing a marker or the
+  word check, run `has_secret` and `shell_decision("cat " + path)` over every path under the
+  study root: on 2026-12-16 they refused none of 28,115 and asked for none (`/environ` is
+  a marker so `/proc/<pid>/environ` stays closed).
   Tested facts (2026-12-16):
+  - opencode 2.5.1 matches a shell rule against the raw text of each sub-command and reads
+    `\` as `/`. A pattern cannot match a literal `*` or `?`, so opencode cannot see a glob.
+    So it asks for every absolute path outside the roots (`* /*`, a plain
+    `grep x /abs/file` too), and for quotes, `~`, `..`, `./.` (`.\.` in bash), `=/`, `-x/`,
+    `[`, `{`, `<`, `$`, tab and newline. It resolves each `cd` against the session folder
+    (no symlinks, no `CDPATH`) and checks the target as `<folder>/*` under
+    `external_directory`. A root that holds the session folder allows folders there only as
+    deep as the session folder, so two `cd ..` cannot climb out. The read, grep and glob
+    tools ask outside the same folders.
   - opencode 2.5.1 matches an edit path **relative to the session folder** when the file is
     inside it (`notiz.md`, `../x` inside a surrounding git repo) and absolute otherwise.
     So `opencode_permission` allows a relative `*` only when the session folder lies in a
@@ -790,8 +806,13 @@ without a person. Invariants:
     cannot start leaves the call to auto mode.
   - The board wait runs `board_wait.py` (fixed path, URL checked against the board's own
     wait address) in place of the curl loop, so it can be on the allow list.
-  Gaps: globs and `grep -r` can still read a secret, the provider and the board see what
-  the session reads, opencode's `*>*` also asks for a quoted `>`. A trailing `2>/dev/null`
+  Gaps: opencode never checks a bare assignment or `export`, so `CDPATH=/x; cd y` leaves the
+  roots and `export LD_PRELOAD=f` (or `PATH`) runs a planted course file (tested; a
+  `BASH_ENV` file with `readonly CDPATH PATH LD_PRELOAD` stopped it in a live test; not built). opencode
+  follows a symlink out of a root and reads `cat .e\nv` as `.e/nv`. A glob, `grep -r` or
+  symlink inside a root can still read a secret there (none on 2026-12-16). `.*` skips `..`
+  only on bash 5.2 or later. The provider and the board see what the session reads.
+  opencode's `*>*` also asks for a quoted `>`. A trailing `2>/dev/null`
   or `2>&1` on a read-only command runs unasked (owner, 2026-12-16; `STDERR_ENDINGS`); after
   any other command, `board_wait.py` included, it asks in both engines.
 

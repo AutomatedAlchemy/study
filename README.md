@@ -176,16 +176,22 @@ model. So a session runs a fixed list of actions without a prompt and asks befor
   opencode's own database are refused. So are files ending in `_env`, `_token`, `-token`,
   `.token` or `.key`. In a shell command such a name is refused when it looks like a path
   (it contains `/` or starts with `.` or `~`); a bare word asks, because it can also be a
-  search term (`grep eos_token model.py`). The list goes by file name, so a glob or
-  `grep -r` can still reach a secret.
+  search term (`grep eos_token model.py`). Quotes, backslashes and braces do not hide such
+  a name: `cat .e""nv` is refused too. A command that could reach a secret without naming
+  it asks: a glob or `{a,b}` word that may point outside your root, a `cd` out of the
+  root, `grep -r` of a folder outside, and `printf -v`. A plain read of a named file
+  outside the root still runs in agy. opencode cannot see globs or backslashes in its
+  rules, so it also asks for every path outside the root and for quotes.
 - opencode gets the list as `permission` rules in its session config. agy gets it from
   the session plugin's PreToolUse hook (`agy_hook.py`), which answers allow, force_ask or
   deny; the session runs in agy's auto mode because in default mode agy 1.5.31/1.5.32 prompts
   even after the hook allowed a call.
 
-The list has gaps. A read-only command can still read a secret through a glob or a
-`grep -r` over a parent folder, and whatever a session reads can reach the model provider
-and the board. opencode also asks for a `>` inside quotes. If the
+The list has gaps. Inside your root a glob, `grep -r` or symlink can still reach a secret
+file. opencode does not check a plain variable assignment or `export`, so
+`CDPATH=/x; cd y` can leave the root and `export LD_PRELOAD=…` can run a planted file.
+opencode also follows a symlink out of the root without asking. Whatever a session reads
+can reach the model provider and the board. opencode also asks for a `>` inside quotes. If the
 hook gives no answer within 10 seconds, agy's auto mode decides the call.
 
 ### First start: log in to the Tutor Board
