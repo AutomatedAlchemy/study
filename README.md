@@ -122,7 +122,8 @@ address is not allowed by the board. At every launch the session reads the board
 `mcp_config.json` (mode 600, in `$XDG_RUNTIME_DIR/study`, outside the repo). agy does not
 expand variables in headers, so the value has to sit in the file. Without a link, or
 when the trade fails (it waits 5 seconds at most), the board is left out, the session
-starts anyway and one line says so. There is no login under agy: if the board tools are
+starts anyway and one line says so. `--dry-run` fetches no token and leaves
+`mcp_config.json` as it is. There is no login under agy: if the board tools are
 missing, check the link file and restart `openstudy`. Session folders older than a day are removed at the next start. It is not pre-ticked
 in the installer.
 

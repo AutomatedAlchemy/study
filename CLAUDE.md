@@ -58,7 +58,10 @@ from the Wochenvorbereitung env file (`_wv_link_source`: registry `env_file`/`li
 defaults `~/.config/study/wochenvorbereitung.env`/`BOARD_LINK`; read with
 `wv.read_env_value`), `_fetch_bearer` (5 s timeout here, 60 s for the Wochenvorbereitung), then `mcp_config.json` with the header, mode 600,
 rewritten each time (the folder name hashes prompt, course file and board URL, not the
-token). Any failure leaves tutor-board out and prints one line. The gemini text of `_board_login_hint`/`_board_engine_rule` says there is no login and what to check when the tools are missing. Neither link nor token goes
+token). Any failure leaves tutor-board out and prints one line. `--dry-run` passes `dry`
+down to `_agy_session_dir`: no `_agy_board_entry`, so no network and no token, and
+`mcp_config.json` stays as it is (a running session may use the same folder);
+`_show_launch` says the board entry is missing. The gemini text of `_board_login_hint`/`_board_engine_rule` says there is no login and what to check when the tools are missing. Neither link nor token goes
 to output or messages. `_prompt_dir` removes `agy-<16 hex>` folders older than a day.
 
 **opencode is the default backend (user, 2026-10-31)**, because opencode reaches any

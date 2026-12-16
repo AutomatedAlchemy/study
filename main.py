@@ -556,7 +556,7 @@ def _write_private_text(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
-def _agy_session_dir(prompt: str, workdir: str) -> str:
+def _agy_session_dir(prompt: str, workdir: str, *, dry: bool = False) -> str:
     """Build a private per-session directory mounted via ``agy --add-dir``.
 
     Contains an ephemeral plugin (``.agents/plugins/study/``) that injects the
@@ -569,16 +569,21 @@ def _agy_session_dir(prompt: str, workdir: str) -> str:
     mode 600 and written anew at every launch. Without a token the board is left out
     and one line says how to switch it on. ``hooks.json`` runs agy_hook.py before
     every tool call, with `_edit_roots(workdir)` as its arguments.
+
+    `dry` (`--dry-run`): no board entry, so no token is fetched, and ``mcp_config.json``
+    is left as it is, so a running session with the same folder keeps its board.
     """
     import hashlib
     course_md = Path(workdir) / "CLAUDE.md"
-    entry = _agy_board_entry()
-    if entry is None:
-        mcp_payload: dict = {"mcpServers": {}}
-        env_file, link_var = _wv_link_source()
-        print(f"Das Tutor Board ist unter agy aus. {link_var} in {env_file} schaltet es ein.")
-    else:
-        mcp_payload = {"mcpServers": {BOARD_MCP_NAME: entry}}
+    mcp_payload: "dict | None" = None      # None: leave mcp_config.json as it is
+    if not dry:
+        entry = _agy_board_entry()
+        if entry is None:
+            mcp_payload = {"mcpServers": {}}
+            env_file, link_var = _wv_link_source()
+            print(f"Das Tutor Board ist unter agy aus. {link_var} in {env_file} schaltet es ein.")
+        else:
+            mcp_payload = {"mcpServers": {BOARD_MCP_NAME: entry}}
     # The token stays out of the key: the folder name is the same for every launch.
     key = json.dumps([prompt, str(course_md) if course_md.is_file() else "", _board_mcp_url()],
                      ensure_ascii=False)
@@ -590,8 +595,9 @@ def _agy_session_dir(prompt: str, workdir: str) -> str:
     os.chmod(session_dir, 0o700)
     os.utime(session_dir)           # a reused folder is not stale
     (plugin_dir / "plugin.json").write_text(json.dumps({"name": "study"}), encoding="utf-8")
-    _write_private_text(plugin_dir / "mcp_config.json",
-                        json.dumps(mcp_payload, ensure_ascii=False))
+    if mcp_payload is not None:
+        _write_private_text(plugin_dir / "mcp_config.json",
+                            json.dumps(mcp_payload, ensure_ascii=False))
     (rules_dir / "AGENTS.md").write_text(prompt, encoding="utf-8")
     hook = " ".join(shlex.quote(a) for a in
                     [sys.executable or "python3", str(SCRIPT_DIR / "agy_hook.py"), *_edit_roots(workdir)])
@@ -654,7 +660,7 @@ def _edit_roots(workdir: str) -> "list[str]":
     return policy.edit_roots(_study_root(), workdir)
 
 
-def _backend_launch(prompt: str, workdir: str) -> list[str]:
+def _backend_launch(prompt: str, workdir: str, *, dry: bool = False) -> list[str]:
     """The command prefix that starts the engine with `prompt` appended.
 
     claude: `--append-system-prompt`.
@@ -670,6 +676,8 @@ def _backend_launch(prompt: str, workdir: str) -> list[str]:
     opencode and agy run without a prompt only what session_policy.py lists (reads,
     read-only commands, edits in `_edit_roots`, the board and board_wait.py) and ask
     for the rest.
+
+    `dry`: only the argv is shown (`--dry-run`), so agy gets no board entry.
     """
     if ENGINE == "claude":
         # --mcp-config and --settings take several values each, so they stand before
@@ -681,7 +689,7 @@ def _backend_launch(prompt: str, workdir: str) -> list[str]:
                 "--model", _select_model(), "--effort", _select_effort(),
                 "--append-system-prompt", prompt]
     if ENGINE == "gemini":
-        session_dir = _agy_session_dir(prompt, workdir)
+        session_dir = _agy_session_dir(prompt, workdir, dry=dry)
         argv = [
             "agy",
             "--settings", json.dumps(INTERACTIVE_AGY_SETTINGS, ensure_ascii=False),
@@ -1262,7 +1270,7 @@ def _select_effort() -> str:
     return _current_effort()
 
 
-def _build_argv(workspace: str) -> list[str]:
+def _build_argv(workspace: str, *, dry: bool = False) -> list[str]:
     """Assemble the command-line argument list to launch a course session.
 
     Args:
@@ -1272,7 +1280,7 @@ def _build_argv(workspace: str) -> list[str]:
         Complete command-line argument list for launching the session.
     """
     return [
-        *_backend_launch(_assemble_prompt(workspace), workspace),
+        *_backend_launch(_assemble_prompt(workspace), workspace, dry=dry),
         *_opening_args(opening_message(workspace)),
     ]
 
@@ -2946,6 +2954,9 @@ def _show_launch(inner: list, workdir: str) -> int:
     """`--dry-run`: print the launch instead of running it."""
     shown = [a if len(a) < 120 else f"<{len(a)} chars of system prompt>" for a in inner]
     print("konsole --workdir", workdir, "-e \\\n  " + " ".join(shown))
+    if ENGINE == "gemini":
+        print("Probelauf: der Tutor-Board-Eintrag für agy fehlt hier "
+              "(kein Token geholt, mcp_config.json nicht geschrieben).")
     return 0
 
 
@@ -2956,11 +2967,11 @@ def _launch_mode_builder(data: dict, workspace: "str | None" = None, *, inline: 
     `revise` it changes that saved mode instead."""
     if workspace:
         workdir = workspace
-        inner = [*_backend_launch(_assemble_prompt(workspace), workspace),
+        inner = [*_backend_launch(_assemble_prompt(workspace), workspace, dry=dry),
                  *_opening_args(opening_message_mode_builder(data, workspace, revise=revise))]
     else:
         workdir = _tutor_workdir(data["workspaces"])
-        inner = [*_backend_launch(_assemble_custom_prompt(building=True), workdir),
+        inner = [*_backend_launch(_assemble_custom_prompt(building=True), workdir, dry=dry),
                  *_opening_args(opening_message_mode_builder(data, revise=revise))]
     if dry:
         return _show_launch(inner, workdir)
@@ -3014,12 +3025,12 @@ def _launch_custom(data: dict, text: str, workspace: "str | None" = None, *,
         _save_registry(data)
     if workspace:
         workdir = workspace
-        inner = [*_backend_launch(_assemble_prompt(workspace), workspace),
+        inner = [*_backend_launch(_assemble_prompt(workspace), workspace, dry=dry),
                  *_opening_args(opening_message_custom_course(text, workspace, daily=daily))]
     else:
         workspaces = data["workspaces"]
         workdir = _tutor_workdir(workspaces)
-        inner = [*_backend_launch(_assemble_custom_prompt(), workdir),
+        inner = [*_backend_launch(_assemble_custom_prompt(), workdir, dry=dry),
                  *_opening_args(opening_message_custom(text, workspaces, daily=daily))]
     if dry:
         return _show_launch(inner, workdir)
@@ -4692,7 +4703,7 @@ def _main() -> int:
         print(_assemble_prompt(ws))
         return 0
     if args.dry_run:
-        return _show_launch(_build_argv(ws), ws)
+        return _show_launch(_build_argv(ws, dry=True), ws)
     return launch(ws)
 
 

@@ -1285,6 +1285,44 @@ def test_agy_without_a_usable_link_leaves_the_board_out(tmp_path, monkeypatch, c
     assert "L1NK" not in out.out + out.err
 
 
+def _agy_files(base):
+    return {p: p.read_text(encoding="utf-8", errors="replace") for p in Path(base).rglob("*")
+            if p.is_file() and not p.is_symlink()}
+
+
+@pytest.mark.parametrize("extra", [[], ["--auftrag", "Nur Aufgabe 3"], ["--new-mode"]])
+def test_agy_dry_run_fetches_no_token_and_writes_none(tmp_path, monkeypatch, capsys, extra):
+    """`--dry-run` under agy: no network for the board, no token on disk, and the
+    output says the board entry is left out."""
+    _, calls = _board_env(tmp_path, monkeypatch)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    ws = _courses(tmp_path, "a")[0]
+    m._register_workspace(ws)
+    monkeypatch.setattr(sys, "argv", ["study", "--engine", "gemini", "--dry-run", *extra, ws])
+    assert m.main() == 0
+    assert calls == []
+    assert not any("T0KEN" in text for text in _agy_files(m._prompt_dir()).values())
+    out = capsys.readouterr().out
+    assert "agy" in out and "Tutor-Board-Eintrag" in out
+    assert "Tutor Board ist unter agy aus" not in out
+
+
+def test_agy_dry_run_leaves_a_running_session_s_board_config_alone(tmp_path, monkeypatch, capsys):
+    _, calls = _board_env(tmp_path, monkeypatch)
+    monkeypatch.setattr(m, "ENGINE", "gemini")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    ws = _courses(tmp_path, "a")[0]
+    m._register_workspace(ws)
+    argv = m._build_argv(ws)                                # a real launch: token in the file
+    cfg = Path(argv[argv.index("--add-dir") + 1]) / ".agents" / "plugins" / "study" / "mcp_config.json"
+    before = cfg.read_text(encoding="utf-8")
+    assert "T0KEN-abc" in before
+    monkeypatch.setattr(sys, "argv", ["study", "--engine", "gemini", "--dry-run", ws])
+    assert m.main() == 0
+    assert [d.name for d in m._prompt_dir().glob("agy-*")] == [cfg.parents[3].name]   # same folder
+    assert cfg.read_text(encoding="utf-8") == before and calls == ["https://example.invalid/L1NK"]
+
+
 def test_stale_agy_session_folders_go_after_a_day(tmp_path, monkeypatch):
     import os, time
     base = m._prompt_dir()
