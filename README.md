@@ -123,7 +123,7 @@ address is not allowed by the board. At every launch the session reads the board
 expand variables in headers, so the value has to sit in the file. Without a link, or
 when the trade fails (it waits 5 seconds at most), the board is left out, the session
 starts anyway and one line says so. `--dry-run` fetches no token and leaves
-`mcp_config.json` as it is. There is no login under agy: if the board tools are
+`mcp_config.json` as it is. It also stops `--begleiter`, `--quickie` and `--gaertner` at showing the launch. There is no login under agy: if the board tools are
 missing, check the link file and restart `openstudy`. Session folders older than a day are removed at the next start. It is not pre-ticked
 in the installer.
 

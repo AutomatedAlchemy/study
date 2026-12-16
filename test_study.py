@@ -1307,6 +1307,33 @@ def test_agy_dry_run_fetches_no_token_and_writes_none(tmp_path, monkeypatch, cap
     assert "Tutor Board ist unter agy aus" not in out
 
 
+@pytest.mark.parametrize("flags", [["--begleiter"], ["--quickie"], ["--gaertner"]])
+def test_agy_dry_run_of_the_session_modes_launches_nothing(tmp_path, monkeypatch, capsys, flags):
+    """`--dry-run` with --begleiter, --quickie or --gaertner only shows the launch:
+    no token, no exec, no konsole, no Quickie counted."""
+    _, calls = _board_env(tmp_path, monkeypatch)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    ws = _courses(tmp_path, "a")[0]
+    m._register_workspace(ws)
+    seeded = m._load_registry()
+    seeded["quickies"] = {"last": "2020-01-01", "streak": 3, "total": 7}
+    m._save_registry(seeded)
+    before = m._load_registry()
+    def fail(*a, **k):
+        raise AssertionError("a dry run must not start a session")
+    monkeypatch.setattr(m, "_fetch_bearer", fail)
+    monkeypatch.setattr(m, "_exec_or_konsole", fail)
+    monkeypatch.setattr(m.os, "execvpe", fail)
+    monkeypatch.setattr(m.subprocess, "Popen", fail)
+    monkeypatch.setattr(sys, "argv", ["study", "--engine", "gemini", "--dry-run", *flags])
+    assert m.main() == 0
+    assert calls == []
+    assert not any("T0KEN" in text for text in _agy_files(m._prompt_dir()).values())
+    out = capsys.readouterr().out
+    assert "konsole --workdir" in out and "Tutor-Board-Eintrag" in out
+    assert m._load_registry()["quickies"] == before["quickies"] == {"last": "2020-01-01", "streak": 3, "total": 7}
+
+
 def test_agy_dry_run_leaves_a_running_session_s_board_config_alone(tmp_path, monkeypatch, capsys):
     _, calls = _board_env(tmp_path, monkeypatch)
     monkeypatch.setattr(m, "ENGINE", "gemini")

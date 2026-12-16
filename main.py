@@ -90,6 +90,7 @@ if "--advertise" in sys.argv:
     sys.exit(0)
 
 import argparse
+import copy
 import re
 import shlex
 import shutil
@@ -2420,17 +2421,23 @@ def opening_message_quickie(workspaces: list, streak: int = 0, total: int = 0) -
     )
 
 
-def _launch_quickie(data: dict, *, inline: bool) -> int:
+def _launch_quickie(data: dict, *, inline: bool, dry: bool = False) -> int:
     """Launch a Quickie session: count it for the streak, then start one
     interactive session — in the course itself when there is only one, at the
-    courses' common root otherwise."""
+    courses' common root otherwise. With `dry` it only shows the launch and
+    does not count it."""
     workspaces = data["workspaces"]
-    streak, total = _record_quickie(data)
-    _save_registry(data)
+    if dry:                                         # the opening shows the count; nothing is saved
+        streak, total = _record_quickie(copy.deepcopy(data))
+    else:
+        streak, total = _record_quickie(data)
+        _save_registry(data)
     inner = [
-        *_backend_launch(_assemble_quickie_prompt(workspaces), _quickie_workdir(workspaces)),
+        *_backend_launch(_assemble_quickie_prompt(workspaces), _quickie_workdir(workspaces), dry=dry),
         *_opening_args(opening_message_quickie(workspaces, streak, total)),
     ]
+    if dry:
+        return _show_launch(inner, _quickie_workdir(workspaces))
     return _exec_or_konsole(inner, _quickie_workdir(workspaces), inline=inline)
 
 # ----------------------------------------------------------------------------
@@ -2495,14 +2502,16 @@ def opening_message_gaertner(workspaces: list, focus: list) -> str:
     )
 
 
-def _launch_gaertner(data: dict, focus: list, *, inline: bool) -> int:
+def _launch_gaertner(data: dict, focus: list, *, inline: bool, dry: bool = False) -> int:
     """Launch the Gärtner session at the courses' common root (focus included),
     so it can work across all of them."""
     workspaces = data["workspaces"]
     inner = [
-        *_backend_launch(_assemble_gaertner_prompt(), _tutor_workdir(list(workspaces) + list(focus))),
+        *_backend_launch(_assemble_gaertner_prompt(), _tutor_workdir(list(workspaces) + list(focus)), dry=dry),
         *_opening_args(opening_message_gaertner(workspaces, focus)),
     ]
+    if dry:
+        return _show_launch(inner, _tutor_workdir(list(workspaces) + list(focus)))
     return _exec_or_konsole(inner, _tutor_workdir(list(workspaces) + list(focus)),
                             inline=inline)
 
@@ -2599,14 +2608,16 @@ def opening_message_begleiter(workspaces: list, now: "datetime | None" = None) -
     )
 
 
-def _launch_begleiter(data: dict, *, inline: bool) -> int:
+def _launch_begleiter(data: dict, *, inline: bool, dry: bool = False) -> int:
     """Launch the Begleiter at the courses' common root, like the Gärtner, so
     it can work in whichever course the hour asks for."""
     workspaces = data["workspaces"]
     inner = [
-        *_backend_launch(_assemble_begleiter_prompt(), _tutor_workdir(workspaces)),
+        *_backend_launch(_assemble_begleiter_prompt(), _tutor_workdir(workspaces), dry=dry),
         *_opening_args(opening_message_begleiter(workspaces)),
     ]
+    if dry:
+        return _show_launch(inner, _tutor_workdir(workspaces))
     return _exec_or_konsole(inner, _tutor_workdir(workspaces), inline=inline)
 
 
@@ -4583,7 +4594,7 @@ def _main() -> int:
         if args.print_prompt:
             print(_assemble_begleiter_prompt())
             return 0
-        return _launch_begleiter(data, inline=False)
+        return _launch_begleiter(data, inline=False, dry=args.dry_run)
     if args.quickie:
         data = _ensure_default(_load_registry())
         if not data["workspaces"]:
@@ -4592,7 +4603,7 @@ def _main() -> int:
         if args.print_prompt:               # inspection only: no launch, no streak
             print(_assemble_quickie_prompt(data["workspaces"]))
             return 0
-        return _launch_quickie(data, inline=False)
+        return _launch_quickie(data, inline=False, dry=args.dry_run)
     if args.auftrag:
         data = _ensure_default(_load_registry())
         course = _abs_path(args.workspace) if args.workspace else None
@@ -4624,7 +4635,7 @@ def _main() -> int:
         if args.print_prompt:
             print(_assemble_gaertner_prompt())
             return 0
-        return _launch_gaertner(data, focus, inline=False)
+        return _launch_gaertner(data, focus, inline=False, dry=args.dry_run)
     if args.set_medium:
         print("Userspace:", _MEDIUM_LABELS[_set_medium(args.set_medium)])
         return 0
