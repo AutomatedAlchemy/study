@@ -41,10 +41,12 @@ import fnmatch
 import os
 import re
 import shlex
+import shutil
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 BOARD_WAIT = HERE / "board_wait.py"
+SHELL_GUARD = HERE / "opencode_shell_guard.sh"
 BOARD_MCP_NAME = "tutor-board"
 BOARD_MCP_URL = "https://board.probable.work/mcp"
 ENV_PREFIXES = ("STUDY_", "STUDYCLAUDE_", "OPENSTUDY_")
@@ -100,6 +102,18 @@ def board_mcp_url() -> str:
 def board_wait_command() -> str:
     """The command prefix a session runs to wait for the user on the board."""
     return f"python3 {shlex.quote(str(BOARD_WAIT))}"
+
+
+def opencode_shell_env() -> list[str]:
+    """`env` arguments that make opencode's shell tool read SHELL_GUARD before each command.
+
+    opencode runs a command through `$SHELL` when that is a POSIX shell and only bash
+    reads BASH_ENV, so SHELL is pinned to bash. Without bash or the file: no arguments.
+    """
+    bash = shutil.which("bash")
+    if not bash or not SHELL_GUARD.is_file():
+        return []
+    return [f"SHELL={bash}", f"BASH_ENV={SHELL_GUARD}"]
 
 
 def has_secret(path: str) -> bool:

@@ -594,3 +594,124 @@ def test_opencode_allows_folders_of_a_root_only_as_deep_as_the_session_folder(al
     assert _oc(ext, f"{ROOT}/Lernloops/Physik/.ssh/*") == "deny"
     elsewhere = m.policy.opencode_permission([ROOT], "/home/alice/Kurs")["external_directory"]
     assert _oc(elsewhere, f"{ROOT}/*") == "allow"
+
+
+# --- opencode's shell guard: opencode_shell_guard.sh through BASH_ENV ---------------------
+# These tests run bash itself (no opencode), with fake files in tmp_path.
+
+_BASH = __import__("shutil").which("bash")
+_GUARD = m.policy.SHELL_GUARD
+# What the guard must freeze at least: the variables a plain assignment can use to run a
+# planted file or to leave the root.
+_GUARD_REQUIRED = {"PATH", "CDPATH", "HOME", "BASH_ENV", "ENV", "BASH_CMDS", "BASH_ALIASES",
+                   "GLOBIGNORE", "EXECIGNORE", "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT",
+                   "GCONV_PATH", "PYTHONPATH", "PYTHONHOME", "PYTHONUSERBASE",
+                   "OPENSSL_CONF", "OPENSSL_MODULES", "SSL_CERT_FILE", "SSL_CERT_DIR"}
+
+
+def _guard_names():
+    import re
+    text = _GUARD.read_text(encoding="utf-8").replace("\\\n", " ")
+    return set(re.search(r"^readonly (.*)$", text, re.M).group(1).split())
+
+
+def test_opencode_launch_pins_bash_and_the_guard(tmp_path, monkeypatch):
+    monkeypatch.setattr(m, "ENGINE", "opencode")
+    argv = m._backend_launch("prompt", str(tmp_path))
+    _opencode_config(argv)
+    if _BASH is None:
+        assert not any(a.startswith(("SHELL=", "BASH_ENV=")) for a in argv)
+        return
+    i = argv.index("opencode")
+    assert f"SHELL={_BASH}" in argv[:i] and f"BASH_ENV={_GUARD}" in argv[:i]
+    for engine in ("claude", "gemini"):
+        monkeypatch.setattr(m, "ENGINE", engine)
+        assert not any("BASH_ENV" in a for a in m._backend_launch("prompt", str(tmp_path), dry=True))
+
+
+def test_opencode_shell_env_is_empty_without_the_guard_file(monkeypatch, tmp_path):
+    monkeypatch.setattr(m.policy, "SHELL_GUARD", tmp_path / "missing.sh")
+    assert m.policy.opencode_shell_env() == []
+
+
+@pytest.fixture
+def guarded(tmp_path):
+    """Run a command line the way opencode's shell tool would, with the guard read first."""
+    if _BASH is None:
+        pytest.skip("no bash")
+    work = tmp_path / "Kurs"
+    (work / "bin").mkdir(parents=True)
+    (work / "sub").mkdir()
+    (work / "notes.md").write_text("Thema\n")
+    for name in ("ls", "cat", "evil"):
+        f = work / "bin" / name
+        f.write_text("#!/bin/sh\necho HIJACKED\n")
+        f.chmod(0o755)
+    outside = tmp_path / "home" / "geheim"
+    outside.mkdir(parents=True)
+    (outside / "x.yml").write_text("FAKE-SECRET\n")
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path / "home"), "BASH_ENV": str(_GUARD)}
+
+    def run(command):
+        import subprocess
+        p = subprocess.run([_BASH, "-c", command], cwd=work, env=env,
+                           capture_output=True, text=True, timeout=20)
+        return p.stdout, p.stderr
+    run.home = tmp_path / "home"
+    return run
+
+
+def test_guard_freezes_every_required_variable(guarded):
+    names = _guard_names()
+    assert _GUARD_REQUIRED <= names
+    assert not names & {"PWD", "OLDPWD"}        # frozen, they make every `cd` fail
+    for name in sorted(names):
+        out, err = guarded(f"export {name}=zz; echo after")
+        assert f"{name}: readonly variable" in err, name
+
+
+@pytest.mark.parametrize("command", [
+    "export PATH=bin:/usr/bin:/bin; ls",
+    "PATH=bin:/usr/bin:/bin; ls",
+    "declare -x PATH=bin:/usr/bin; cat notes.md",
+    "BASH_CMDS[cat]=bin/evil; cat notes.md",
+    "export EXECIGNORE=/usr/bin/cat; cat notes.md",
+])
+def test_guard_stops_a_planted_command(guarded, command):
+    out, err = guarded(command)
+    assert "HIJACKED" not in out and "readonly variable" in err
+
+
+@pytest.mark.parametrize("command", [
+    "CDPATH={home}; cd geheim && cat x.yml",
+    "export CDPATH={home}; cd geheim && cat x.yml",
+])
+def test_guard_keeps_cd_in_the_folder(guarded, command):
+    out, err = guarded(command.format(home=guarded.home))
+    assert "FAKE-SECRET" not in out and "readonly variable" in err
+
+
+def test_guard_leaves_ordinary_commands_alone(guarded):
+    assert guarded("cat notes.md") == ("Thema\n", "")
+    assert guarded("cd sub && pwd && cd .. && ls") [1] == ""
+    assert guarded("grep -rn Thema . | head -3")[0] == "./notes.md:1:Thema\n"
+
+
+def test_guard_does_not_reach_a_child_shell(guarded):
+    out, err = guarded("bash -c 'echo ${BASH_ENV-unset} ${ENV-unset}; export PATH=/usr/bin'")
+    assert out == "unset unset\n" and err == ""
+
+
+def test_board_wait_reads_only_the_proxy_names_the_guard_freezes(monkeypatch):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("study_board_wait3", HERE / "board_wait.py")
+    bw = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bw)
+    assert set(bw.PROXY_NAMES) <= _guard_names()
+    for name in ("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("Https_Proxy", "http://127.0.0.1:9")    # Python's own lookup takes it
+    monkeypatch.setenv("All_Proxy", "http://127.0.0.1:9")
+    assert bw.proxies() == {}
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example:3128")
+    assert bw.proxies() == {"https": "http://proxy.example:3128"}

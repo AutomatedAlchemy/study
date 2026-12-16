@@ -635,6 +635,7 @@ build may still carry a model this one does not know, and that value falls back 
 | `session_policy.py` | what interactive opencode and agy sessions may do without asking; stdlib |
 | `agy_hook.py` | the agy session plugin's PreToolUse hook, answers from `session_policy.agy_decision` |
 | `board_wait.py` | waits on the board's own wait URL for opencode and agy sessions; stdlib |
+| `opencode_shell_guard.sh` | read by bash (BASH_ENV) before each shell command of an opencode session: freezes PATH, CDPATH and the variables that load code |
 | `wochenvorbereitung.py` | Wochenvorbereitung logic (config, timetable, state, phases, prompt, result schema, cards, tool lists); pure, stdlib |
 | `templates/systemd/*` | timer and service templates for the four phases; not installed by the launcher |
 | `test_wochenvorbereitung.py` | offline tests for that mode |
@@ -817,9 +818,25 @@ without a person. Invariants:
     cannot start leaves the call to auto mode.
   - The board wait runs `board_wait.py` (fixed path, URL checked against the board's own
     wait address) in place of the curl loop, so it can be on the allow list.
-  Gaps: opencode never checks a bare assignment or `export`, so `CDPATH=/x; cd y` leaves the
-  roots and `export LD_PRELOAD=f` (or `PATH`) runs a planted course file (tested; a
-  `BASH_ENV` file with `readonly CDPATH PATH LD_PRELOAD` stopped it in a live test; not built). opencode
+  - opencode 2.5.1 never checks a bare assignment, `export` or `declare`: without a guard
+    `export PATH=bin:/usr/bin; ls` ran a planted course file and `CDPATH=/x; cd y` left the
+    roots. So the launch passes `BASH_ENV=opencode_shell_guard.sh` and `SHELL=<bash>`
+    (`policy.opencode_shell_env`), because opencode runs a command through `$SHELL` when that
+    is a POSIX shell and dash ignores BASH_ENV. The file freezes PATH, CDPATH, HOME,
+    BASH_CMDS, GLOBIGNORE, the `LD_*`/`PYTHON*` variables that load code, the OpenSSL
+    variables and the proxy names `board_wait.py` reads (`PROXY_NAMES`), and unexports
+    BASH_ENV, so a script the command starts does not read it. `board_wait.py` reads only
+    those proxy names because Python's own lookup takes any letter case (`Https_Proxy`), and
+    the proxy URL could carry what the session read. PWD and OLDPWD stay free: a frozen one
+    makes every `cd` fail, and opencode asks for `cd -`. opencode itself refuses a command
+    that evaluates a string (`declare -i b=a`, `${a@P}`, `(( a ))`) and asks for a function
+    definition, a prefix assignment (`PATH=x ls`), a redirect or a process substitution, also
+    after a bare assignment. A command the user approves cannot change those variables
+    either (a venv `activate`, `nvm use`). The user's own `!` commands run in bash with the
+    guard, and so does a bash script opencode starts directly (an LSP or MCP wrapper).
+  Gaps: the guard needs bash; without bash or the file the launch adds nothing. The `$SHELL`
+  behaviour is verified on opencode 2.5.1 only. Any variable not on the list can still be set
+  unasked. opencode
   follows a symlink out of a root and reads `cat .e\nv` as `.e/nv`. A glob, `grep -r` or
   symlink inside a root can still read a secret there (none on 2026-12-16). `.*` skips `..`
   only on bash 5.2 or later. The provider and the board see what the session reads.

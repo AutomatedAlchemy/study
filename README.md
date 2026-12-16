@@ -190,9 +190,11 @@ model. So a session runs a fixed list of actions without a prompt and asks befor
   even after the hook allowed a call.
 
 The list has gaps. Inside your root a glob, `grep -r` or symlink can still reach a secret
-file. opencode does not check a plain variable assignment or `export`, so
-`CDPATH=/x; cd y` can leave the root and `export LD_PRELOAD=…` can run a planted file.
-opencode also follows a symlink out of the root without asking. Whatever a session reads
+file. opencode does not check a variable assignment or `export`, so its shell reads
+`opencode_shell_guard.sh` first: it freezes `PATH`, `CDPATH`, `HOME` and the variables that
+load code, and an assignment to one of them fails. This needs bash. A command you approve
+cannot change those variables either, and your own `!` commands run under the same file.
+Other variables can still be set without a prompt. opencode also follows a symlink out of the root without asking. Whatever a session reads
 can reach the model provider and the board. opencode also asks for a `>` inside quotes. If the
 hook gives no answer within 10 seconds, agy's auto mode decides the call.
 

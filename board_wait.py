@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import re
 import sys
 import urllib.error
@@ -27,6 +28,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import session_policy  # noqa: E402
 
 PATH = re.compile(r"/b/[A-Za-z0-9_-]{1,64}/wait")
+# The proxy variables read here. opencode_shell_guard.sh freezes exactly these in an opencode
+# session. Python's own lookup takes any letter case (`Https_Proxy`), which no list of
+# frozen names covers, so a session could otherwise send this request to a host it names.
+PROXY_NAMES = ("https_proxy", "HTTPS_PROXY")   # urllib's order; it never used all_proxy for https
 READ_TIMEOUT_S = 120     # the server sends a keepalive every 20 s
 
 
@@ -44,10 +49,19 @@ def check_url(url: str) -> str:
     return url
 
 
+def proxies() -> dict:
+    """The proxy for the wait request, from PROXY_NAMES only."""
+    for name in PROXY_NAMES:
+        if os.environ.get(name):
+            return {"https": os.environ[name]}
+    return {}
+
+
 def wait_once(url: str) -> dict:
     """One wait: the payload of the first `data:` line."""
     req = urllib.request.Request(url, headers={"Accept": "text/event-stream"})
-    with urllib.request.urlopen(req, timeout=READ_TIMEOUT_S) as resp:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler(proxies()))
+    with opener.open(req, timeout=READ_TIMEOUT_S) as resp:
         for raw in resp:
             line = raw.decode("utf-8", "replace").rstrip("\r\n")
             if line.startswith("data:"):

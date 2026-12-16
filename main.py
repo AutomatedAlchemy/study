@@ -676,7 +676,8 @@ def _backend_launch(prompt: str, workdir: str, *, dry: bool = False) -> list[str
     The sessions read StudOn material, which is untrusted. claude runs in auto mode;
     opencode and agy run without a prompt only what session_policy.py lists (reads,
     read-only commands, edits in `_edit_roots`, the board and board_wait.py) and ask
-    for the rest.
+    for the rest. opencode's shell reads opencode_shell_guard.sh first, because opencode
+    does not check variable assignments.
 
     `dry`: only the argv is shown (`--dry-run`), so agy gets no board entry.
     """
@@ -729,6 +730,7 @@ def _backend_launch(prompt: str, workdir: str, *, dry: bool = False) -> list[str
             config["model"]["variant"] = effort
     return [
         "env", f"OPENCODE_CONFIG_CONTENT={json.dumps(config, ensure_ascii=False)}",
+        *policy.opencode_shell_env(),
         "opencode", "--standalone",
     ]
 
