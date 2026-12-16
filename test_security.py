@@ -173,19 +173,20 @@ def test_other_command_lines_ask(command):
     "cat ~/.ssh/id_ed25519", "grep KEY .env", "head ~/.netrc",
     'cat "/run/user/1000/study/agy-0123456789abcdef/mcp_config.json"',
     "grep -a x ~/.local/share/opencode/opencode.db", "cat ~/.config/gh/hosts.yml",
-    "cat ~/Downloads/client_secret_1.json",
+    "cat ~/Downloads/client_secret_1.json", "cat ~/.example_env",
+    "head -c 9 ~/.service_token", "cat ~/.example-token | wc -c",
+    "cat ~/.config/app/api.key", "cat ~/.config/cloud/refresh_token",
+    "cat ~/.config/x/svc.token 2>/dev/null", "cat .example_env",
+    'head "x/svc.token"', "grep -c x ~/.config/cloud/refresh_token.json",
 ])
 def test_secret_paths_are_refused(command):
     assert m.policy.shell_decision(command) == "deny"
 
 
 @pytest.mark.parametrize("command", [
-    "cat ~/.example_env", "head -c 9 ~/.service_token", "cat ~/.example-token | wc -c",
-    "cat ~/.config/app/api.key", "cat ~/.config/cloud/refresh_token",
-    "cat ~/.config/x/svc.token", "grep -n eos_token model.py", "cd ml_env",
-    "ls 'local_env Übung'",
+    "grep -n eos_token model.py", "cd ml_env", "ls 'local_env Übung'", "cat board_token",
 ])
-def test_words_ending_like_a_secret_file_ask_in_a_command(command):
+def test_bare_words_ending_like_a_secret_file_ask_in_a_command(command):
     # the user can approve a search term; a refusal could not be approved
     assert m.policy.shell_decision(command) == "ask"
 
@@ -217,9 +218,12 @@ def test_opencode_refuses_secret_files_and_asks_for_secret_words(study, monkeypa
         assert perm[key]["*mcp_config*"] == "deny" and "*_env *" not in perm[key]
     shell = perm["bash"]
     assert shell["*_env"] == shell["*-token *"] == shell["*.key'*"] == "ask"
+    assert shell["*/*_env"] == shell["* .*.token *"] == shell["*\".*.key\"*"] == "deny"
     assert shell["*mcp_config*"] == "deny"
     keys = list(shell)
-    assert keys.index("*_env") > keys.index("*>*>*") and keys.index("*.ssh*") > keys.index("*_env")
+    assert keys.index("*_env") > keys.index("*>*>*")
+    assert keys.index("*/*_env") > keys.index("*.key'*")
+    assert keys.index("*.ssh*") > keys.index("*/*_env")
 
 
 def test_stderr_ending_counts_after_a_read_only_command_only():

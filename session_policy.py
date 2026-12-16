@@ -15,8 +15,9 @@ only what cannot change anything or send anything away:
 Everything else asks: other commands, redirects (`>`) other than a trailing
 `2>/dev/null` or `2>&1` on a read-only command, command substitution, web fetch and
 search, writes outside the root. Paths that look like secrets (SECRET_MARKERS
-anywhere, SECRET_ENDINGS at the end) are refused; in a shell command a word with a
-SECRET_ENDING asks, because it may be a search term. Claude Code gets the same from its auto mode and is not configured here.
+anywhere, SECRET_ENDINGS at the end) are refused. In a shell command a word with a
+SECRET_ENDING is refused when it looks like a path and asks when it is bare, because a
+bare word may be a search term. Claude Code gets the same from its auto mode and is not configured here.
 
 opencode takes these as pattern rules (`opencode_permission`), last match wins. Tested
 on opencode 2.5.1 against a fake model (2026-12-16): it checks a shell command per
@@ -54,16 +55,16 @@ READ_ONLY_COMMANDS = (
 SECRET_MARKERS = (
     ".ssh", ".env", ".gnupg", ".netrc", "credential", "id_rsa", "id_ed25519", ".pem",
     "/.gemini/", "opencode/auth", "opencode.db", "opencode/service.json", "mcp_config",
-    "client_secret", "/auth.json", "/gh/hosts", "/.docker/config",
+    "client_secret", "refresh_token", "/auth.json", "/gh/hosts", "/.docker/config",
 )
 
 # A path that ends in one of these is refused too (`~/.example_env`,
 # `~/.example-token`, `api.key`, `svc.token`). Only at the end of a path, so
-# `tokenizer.py` and `local_atomic_envs.py` stay readable. In a shell command the same
-# word may be a search term (`grep eos_token model.py`), so there it asks instead.
+# `tokenizer.py` and `local_atomic_envs.py` stay readable. In a shell command a word that
+# looks like a path (`~/.example_env`, `x/api.key`, `.board_token`) is refused too; a
+# bare word may be a search term (`grep eos_token model.py`), so it asks.
 SECRET_ENDINGS = ("_env", "_token", "-token", ".token", ".key")
-_SECRET_END = re.compile(
-    "(?:" + "|".join(map(re.escape, SECRET_ENDINGS)) + r")(?=$|[\s'\"`;|&()<>])")
+_SHELL_WORD = re.compile(r"[^\s'\"`;|&()<>]+")
 
 
 # A file whose path contains one of these is configuration that a harness or git runs or
@@ -136,10 +137,13 @@ def opencode_permission(roots: list[str], workdir: str | None = None) -> dict:
     deny = {f"*{m}*": "deny" for m in SECRET_MARKERS}
     path_deny = {**deny, **{f"*{end}": "deny" for end in SECRET_ENDINGS}}
     # In a shell command an ending may be a search term, so it asks there.
-    shell_ask = {}
+    # opencode's `*` crosses spaces, so a `/` anywhere before the word refuses it there.
+    shell_ask, shell_deny = {}, {}
     for end in SECRET_ENDINGS:
-        shell_ask.update({f"*{end}": "ask", f"*{end} *": "ask",
-                          f"*{end}\"*": "ask", f"*{end}'*": "ask"})
+        for after in ("", " *", "\"*", "'*"):
+            shell_ask[f"*{end}{after}"] = "ask"
+            for before in ("/", " .", "\".", "'."):
+                shell_deny[f"*{before}*{end}{after}"] = "deny"
     real = os.path.realpath(workdir) if workdir else ""
     inside = bool(real) and any(_under(real, os.path.realpath(r)) for r in roots)
     edit: dict = {"*": "allow" if inside else "ask"}
@@ -162,6 +166,7 @@ def opencode_permission(roots: list[str], workdir: str | None = None) -> dict:
             shell[f"{name} * {end}"] = "allow"
     shell["*>*>*"] = "ask"            # a second redirect in front of the ending
     shell.update(shell_ask)
+    shell.update(shell_deny)
     shell.update(deny)
     return {
         "read": {"*": "allow", **path_deny},
@@ -200,8 +205,11 @@ def shell_decision(command: str) -> str:
     background job or variable expansion."""
     if any(m in command for m in SECRET_MARKERS):
         return "deny"
-    if _SECRET_END.search(command):
-        return "ask"            # a word ending like a secret file: a file or a search term
+    words = [w for w in _SHELL_WORD.findall(command) if w.endswith(SECRET_ENDINGS)]
+    if any("/" in w or w.startswith((".", "~")) for w in words):
+        return "deny"           # a path to a file that looks like a secret
+    if words:
+        return "ask"            # a bare word: a file in this folder or a search term
     if "\x00" in command:
         return "ask"
     # Anything the shell expands or that starts another command or writes a file.

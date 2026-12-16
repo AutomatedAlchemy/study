@@ -770,9 +770,12 @@ without a person. Invariants:
   session folder, never `$HOME` or above), board tools, `board_wait.py`; secrets
   (`SECRET_MARKERS` anywhere in a path or command, `SECRET_ENDINGS` at a path's end, so
   `tokenizer.py` stays readable) are refused, config files under the root (`CONFIG_MARKERS`)
-  and the rest ask. A word with a `SECRET_ENDING` in a shell command asks instead of being
-  refused (`grep eos_token x.py`; a refusal cannot be approved). Before adding a marker, run
-  `has_secret` over every path under the study root: on 2026-12-16 it refused none of 28,105.
+  and the rest ask. In a shell command a word with a `SECRET_ENDING` is refused when it looks
+  like a path (`/` in it, or a leading `.` or `~`) and asks when it is bare (`grep eos_token
+  x.py`; a refusal cannot be approved). opencode's glob cannot see word boundaries, so there a
+  `/` or ` .` earlier in the same sub-command also refuses (`grep x src/ ml_env`). Before
+  adding a marker, run `has_secret` over every path under the study root: on 2026-12-16 it
+  refused none of 28,105.
   Tested facts (2026-12-16):
   - opencode 2.5.1 matches an edit path **relative to the session folder** when the file is
     inside it (`notiz.md`, `../x` inside a surrounding git repo) and absolute otherwise.

@@ -173,7 +173,8 @@ model. So a session runs a fixed list of actions without a prompt and asks befor
   inside the root (`.claude/`, `.git/`, `.study/`, `opencode.json` and similar). Reads of
   `.ssh`, `.env`, `.gnupg`, `.netrc`, credential files, agy's `mcp_config.json` and
   opencode's own database are refused. So are files ending in `_env`, `_token`, `-token`,
-  `.token` or `.key`; in a shell command such a word asks instead, because it can also be a
+  `.token` or `.key`. In a shell command such a name is refused when it looks like a path
+  (it contains `/` or starts with `.` or `~`); a bare word asks, because it can also be a
   search term (`grep eos_token model.py`). The list goes by file name, so a glob or
   `grep -r` can still reach a secret.
 - opencode gets the list as `permission` rules in its session config. agy gets it from
