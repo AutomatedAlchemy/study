@@ -52,8 +52,8 @@ backend falls back and leaves the saved value alone. Detection only looks for fi
 backend installed there is no autostart countdown; the menu stays open for `b`.
 
 One program (`main.py`) with the same Lern-Loop, menu and courses for all backends. The
-courses, the default course, the exam file and the Quickie streak are shared; model,
-effort and working medium are kept per backend. openstudy used to be its own repo
+courses, the default course, the working medium, the exam file and the Quickie streak are
+shared; model and effort are kept per backend. openstudy used to be its own repo
 (archived since the merge on 2026-10-31); studyclaude was formerly **lernclaude**
 (renamed 2026-10-18). The commands `studyclaude` and `studygemini` are gone; the first
 menu start after the update removes their desktop files and aliases and rewrites
@@ -324,8 +324,8 @@ courses (versioned, one entry per course with a stable `id`, paths relative to t
 The study root is per host: `STUDY_ROOT`, else `study --set-root DIR` (stored in
 `~/.config/study/host.json`, `%APPDATA%\study\host.json` on Windows). Put the root in a synced
 folder and the list is the same on every machine. Everything else (default course, model,
-effort, medium, exam file, Quickie streak) is in the gitignored `data/registry.json`; model,
-effort and medium are stored per engine under `engines.<engine>`, and the default is a course
+effort, medium, exam file, Quickie streak) is in the gitignored `data/registry.json`; model
+and effort are stored per engine under `engines.<engine>`, and the default is a course
 `id`.
 
 Courses are added and removed as operations under a lock, so two menus open at once do not

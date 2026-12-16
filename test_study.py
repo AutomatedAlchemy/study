@@ -1002,17 +1002,33 @@ def test_engine_flag_selects_the_engine(tmp_path, monkeypatch, capsys):
     assert m.ENGINE == "opencode"
 
 
-def test_model_effort_and_medium_are_kept_per_engine(monkeypatch):
+def test_model_and_effort_are_kept_per_engine_and_the_medium_is_shared(monkeypatch):
     m._set_model("sonnet"); m._set_effort("high"); m._set_medium("board")
     monkeypatch.setattr(m, "ENGINE", "opencode")
-    assert (m._current_model(), m._current_effort(), m._current_medium()) == ("gemini", "medium", "xournalpp")
+    assert (m._current_model(), m._current_effort(), m._current_medium()) == ("gemini", "medium", "board")
     m._set_model("gemini")
+    monkeypatch.setattr(m, "ENGINE", "gemini")
+    assert m._current_medium() == "board"
     monkeypatch.setattr(m, "ENGINE", "claude")
     assert (m._current_model(), m._current_effort(), m._current_medium()) == ("sonnet", "high", "board")
     on_disk = json.loads(m._registry_path().read_text(encoding="utf-8"))
-    assert on_disk["engines"]["claude"] == {"model": "sonnet", "effort": "high", "medium": "board"}
+    assert on_disk["engines"]["claude"] == {"model": "sonnet", "effort": "high"}
     assert on_disk["engines"]["opencode"] == {"model": "gemini"}
-    assert not {"model", "effort", "medium"} & set(on_disk)
+    assert on_disk["medium"] == "board" and not {"model", "effort"} & set(on_disk)
+
+
+def test_a_medium_kept_per_engine_becomes_the_shared_one(monkeypatch):
+    _write(m._registry_path(), {"migrated": True, "workspaces": [], "engines": {
+        "claude": {"model": "opus", "medium": "xournalpp"}, "opencode": {"medium": "board"}}})
+    monkeypatch.setattr(m, "ENGINE", "opencode")
+    data = m._load_registry()
+    assert data["medium"] == "board"                # the active backend's medium wins
+    m._save_registry(data)
+    on_disk = json.loads(m._registry_path().read_text(encoding="utf-8"))
+    assert on_disk["medium"] == "board"
+    assert all("medium" not in v for v in on_disk["engines"].values())
+    monkeypatch.setattr(m, "ENGINE", "gemini")
+    assert m._current_medium() == "board"
 
 
 def test_courses_and_the_default_are_shared_between_engines(tmp_path, monkeypatch):

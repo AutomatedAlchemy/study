@@ -1459,8 +1459,9 @@ def _registry_path() -> Path:
 
 # Settings that depend on the engine. In memory they sit at the top level of the
 # registry dict (the menu reads and writes `data["model"]` and so on) for the
-# active engine; on disk they live under `engines.<engine>`.
-_ENGINE_KEYS = ("model", "effort", "medium", "extra_models")
+# active engine; on disk they live under `engines.<engine>`. The medium is not one of
+# them: it stays the same when the backend changes, at the top level on disk too.
+_ENGINE_KEYS = ("model", "effort", "extra_models")
 
 
 def _atomic_write(p: Path, payload: dict) -> None:
@@ -1578,6 +1579,8 @@ def _migrate_legacy(data: dict, sources: "dict | None" = None) -> dict:
     for key in _ENGINE_KEYS:
         if key in old:
             engines.setdefault("opencode", {}).setdefault(key, old[key])
+    if old.get("medium"):
+        data.setdefault("medium", old["medium"])
     if not _registry_path().exists() and not old and not shared.get("workspaces"):
         # A registry created now starts on Gemini; an existing one keeps `standard`.
         engines.setdefault("opencode", {}).setdefault("model", OPENCODE_DEFAULT_MODEL)
@@ -1606,6 +1609,13 @@ def _load_registry() -> dict:
     for key in _ENGINE_KEYS:
         if key in mine:
             data[key] = mine[key]
+    if not data.get("medium"):
+        # Until 2026-12-16 each backend kept its own medium: the active one's, else any.
+        engines = data.get("engines") or {}
+        data["medium"] = next((v for v in ((engines.get(name) or {}).get("medium")
+                                           for name in (ENGINE, *ENGINES)) if v), None)
+        if data["medium"] is None:
+            del data["medium"]
     if not data.get("_registry_unreadable"):
         _attach_courses(data)
     return data
@@ -1757,6 +1767,10 @@ def _save_registry(data: dict) -> None:
         for key in _ENGINE_KEYS:
             if key in out:
                 mine[key] = out.pop(key)
+        for values in engines.values():     # the medium is shared now (see _ENGINE_KEYS)
+            stale = values.pop("medium", None)
+            if stale and not out.get("medium"):
+                out["medium"] = stale
         out["engines"] = engines
     if legacy:
         out.update(legacy)
@@ -3758,8 +3772,8 @@ def run_menu() -> int:
         backend_from = None
         _save_registry(data)  # persist any default change made with 'd'
         if action == "engine" and ws in ENGINES:
-            # Saved here, with the registry reloaded under the new backend: its model,
-            # effort and medium are its own. Not swapped inside the curses loop.
+            # Saved here, with the registry reloaded under the new backend: its model and
+            # effort are its own, the medium stays. Not swapped inside the curses loop.
             data["engine"] = ws
             _save_registry(data)
             _set_engine(ws)

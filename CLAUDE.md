@@ -536,8 +536,8 @@ Two places, by what they are:
   `~/.config/study/host.json` (`STUDY_CONFIG_DIR` moves it). Reason (user, 2026-10-31): the
   list must mean the same on every machine and travel with sync, which a per-host file in
   `~/.config` or a file beside the tool could not do for the two engines and for Windows.
-- **Everything else** (`default`, `exams_file`, `quickies`, `meta`, and per engine under
-  `engines.<engine>` `model`/`effort`/`medium`) is `data/registry.json`, anchored to
+- **Everything else** (`default`, `medium`, `exams_file`, `quickies`, `meta`, and per engine
+  under `engines.<engine>` `model`/`effort`) is `data/registry.json`, anchored to
   `SCRIPT_DIR`. Gitignored runtime state.
 
 Rules to keep:
