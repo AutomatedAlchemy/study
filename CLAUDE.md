@@ -785,7 +785,8 @@ without a person. Invariants:
   - The board wait runs `board_wait.py` (fixed path, URL checked against the board's own
     wait address) in place of the curl loop, so it can be on the allow list.
   Gaps: globs and `grep -r` can still read a secret, the provider and the board see what
-  the session reads, opencode's `*>*` also asks for `2>/dev/null` and a quoted `>`.
+  the session reads, opencode's `*>*` also asks for a quoted `>`. A trailing `2>/dev/null`
+  or `2>&1` on a read-only command runs unasked (owner, 2026-12-16; `STDERR_ENDINGS`).
 
 ## Tests
 

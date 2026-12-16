@@ -89,8 +89,12 @@ def test_interactive_opencode_allows_reads_and_root_edits_and_asks_for_the_rest(
         assert name not in shell
     # last match wins: the redirect rule after every allow, the secret denies at the end
     allows = [i for i, k in enumerate(keys) if shell[k] == "allow"]
-    assert keys.index("*>*") > max(allows) and shell["*>*"] == "ask"
-    assert shell["*.ssh*"] == "deny" and keys.index("*.ssh*") > keys.index("*>*")
+    endings = [i for i, k in enumerate(keys) if k.endswith(("2>/dev/null", "2>&1"))]
+    assert shell["cat * 2>/dev/null"] == shell["ls 2>&1"] == "allow"
+    assert keys.index("*>*") > max(set(allows) - set(endings)) and shell["*>*"] == "ask"
+    assert min(endings) > keys.index("*>*") and shell["*>*"] == "ask"
+    assert keys.index("*>*>*") > max(endings) and shell["*>*>*"] == "ask"
+    assert shell["*.ssh*"] == "deny" and keys.index("*.ssh*") > keys.index("*>*>*")
     assert perm["read"]["*.env*"] == "deny" and perm["read"]["*"] == "allow"
 
 
@@ -120,6 +124,11 @@ WAIT = str(m.policy.BOARD_WAIT)
     'grep "f(x) > 0" notes.md',
     "date +%F",
     f'python3 {WAIT} "https://board.probable.work/b/abc/wait?t=x"',
+    "cat f 2>/dev/null",
+    "ls -t Kurs/x/ 2>/dev/null | head",
+    "grep -rn x . 2>&1 | head -5",
+    "ls 2>/dev/null && tail -3 todo.md 2>&1",
+    'grep " 2>/dev/null; rm x" f',
 ])
 def test_read_only_command_lines_run_unasked(command):
     assert m.policy.shell_decision(command) == "allow"
@@ -128,7 +137,14 @@ def test_read_only_command_lines_run_unasked(command):
 @pytest.mark.parametrize("command", [
     "head f > out.txt",
     "head f >out",
-    "cat f 2>/dev/null",
+    "cat f > out 2>/dev/null",
+    "cat f 2>/dev/null x",
+    "cat f 2> /dev/null",
+    "cat f 2>/tmp/x",
+    "cat f >/dev/null 2>&1",
+    "cat f 2>/dev/null & rm x",
+    "cat f 2>&1 >out",
+    "python3 x.py 2>/dev/null",
     "grep x f; rm g",
     "ls && touch y",
     "echo $(id)",

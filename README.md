@@ -167,7 +167,8 @@ model. So a session runs a fixed list of actions without a prompt and asks befor
   `date`, `cd` and a few more, also chained with `;`, `|` or `&&`); edits under your study
   root (`STUDY_ROOT` or `openstudy --set-root`; without a root, only the session's own
   folder, never your home folder); the Tutor Board tools; and `board_wait.py`, which
-  waits for you on the board in place of a curl loop. A prompt for: redirects (`>`), any
+  waits for you on the board in place of a curl loop. A read-only command may end in
+  `2>/dev/null` or `2>&1`. A prompt for: other redirects (`>`), any
   other command, web fetch and search, writes elsewhere, and edits to configuration files
   inside the root (`.claude/`, `.git/`, `.study/`, `opencode.json` and similar). Reads of
   `.ssh`, `.env`, `.gnupg`, `.netrc`, credential and token files, `*.key`, files ending in
@@ -180,7 +181,7 @@ model. So a session runs a fixed list of actions without a prompt and asks befor
 
 The list has gaps. A read-only command can still read a secret through a glob or a
 `grep -r` over a parent folder, and whatever a session reads can reach the model provider
-and the board. opencode also asks for `2>/dev/null` and for a `>` inside quotes. If the
+and the board. opencode also asks for a `>` inside quotes. If the
 hook gives no answer within 10 seconds, agy's auto mode decides the call.
 
 ### First start: log in to the Tutor Board

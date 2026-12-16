@@ -12,14 +12,16 @@ only what cannot change anything or send anything away:
 - the Tutor Board tools and board_wait.py, the fixed command that waits for the user
   on the board.
 
-Everything else asks: other commands, redirects (`>`), command substitution, web
-fetch and search, writes outside the root. Paths that look like secrets (SECRET_MARKERS)
+Everything else asks: other commands, redirects (`>`) other than a trailing
+`2>/dev/null` or `2>&1` on a read-only command, command substitution, web fetch and
+search, writes outside the root. Paths that look like secrets (SECRET_MARKERS)
 are refused. Claude Code gets the same from its auto mode and is not configured here.
 
 opencode takes these as pattern rules (`opencode_permission`), last match wins. Tested
 on opencode 2.5.1 against a fake model (2026-12-16): it checks a shell command per
 sub-command (`;`, `|`, `&&`, newline, `$()`, backticks, subshells, `X=1 cmd`), but a
-redirect stays part of the sub-command's text, so the final `*>*` rule asks for it.
+redirect stays part of the sub-command's text, so the `*>*` rule asks for it. The
+two stderr endings are allowed after it, and `*>*>*` asks again for a second redirect.
 agy gets the same decisions from its PreToolUse hook agy_hook.py, which calls
 `agy_decision` and sends "ask" as `force_ask`. The session runs in agy's auto mode,
 because agy 1.5.31/1.5.32 still prompts in default mode after the hook allowed a call
@@ -148,6 +150,11 @@ def opencode_permission(roots: list[str], workdir: str | None = None) -> dict:
         shell[f"{name} *"] = "allow"
     shell[f"{board_wait_command()} *"] = "allow"
     shell["*>*"] = "ask"
+    for name in READ_ONLY_COMMANDS:   # a trailing stderr redirect only
+        for end in STDERR_ENDINGS:
+            shell[f"{name} {end}"] = "allow"
+            shell[f"{name} * {end}"] = "allow"
+    shell["*>*>*"] = "ask"            # a second redirect in front of the ending
     shell.update(deny)
     return {
         "read": {"*": "allow", **deny},
@@ -170,16 +177,28 @@ AGY_QUIET = {"update_steps", "finish"}
 
 _SEPARATORS = {";", "|", "&&", "||"}
 
+# Endings a read-only sub-command may carry (owner, 2026-12-16): they only drop or merge
+# the error output. Exactly these spellings, with one space before them, as opencode's
+# patterns match them.
+STDERR_ENDINGS = ("2>/dev/null", "2>&1")
+_STDERR_END = re.compile(
+    r"(?<=\S) (?:" + "|".join(map(re.escape, STDERR_ENDINGS)) + r")(?=\s*(?:$|;|\|\||\||&&))")
+
 
 def shell_decision(command: str) -> str:
     """"allow", "ask" or "deny" for one shell command line, the way the opencode
     rules decide it: every sub-command must be a read-only command or board_wait.py,
-    with no redirect, substitution, background job or variable expansion."""
+    with no redirect (a trailing `2>/dev/null` or `2>&1` excepted), substitution,
+    background job or variable expansion."""
     if has_secret(command):
         return "deny"
     # Anything the shell expands or that starts another command or writes a file.
     if any(ch in command for ch in ("`", "$", "\n", "\r")):
         return "ask"
+    # A trailing `2>/dev/null` or `2>&1` before a separator or the end is dropped; any
+    # other `>` stays and asks below. The endings hold no quote, so dropping one inside
+    # a quoted string changes only that string.
+    command = _STDERR_END.sub("", command)
     try:
         lexer = shlex.shlex(command, posix=True, punctuation_chars=";|&()<>")
         lexer.whitespace_split = True
