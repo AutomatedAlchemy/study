@@ -97,8 +97,8 @@ GitHub repos `AutomatedAlchemy/lernclaude` and `lernclaude-fau` became
 The German terms inside the tool (Lern-Loop, Häppchen, „lass uns lernen“) stay.
 
 The FAU variant (branch `fau`, GitHub `studyclaude-fau`: the fauclaude backend
-and the `fau:` models) was removed on 2026-10-29 (user): too specific. Its last
-state is the local tag `archiv/fau`. The checkout sits on `main`.
+and the `fau:` models) was removed on 2026-10-29 (user): too specific. The
+checkout sits on `main`.
 
 ## The SSoT boundary (the load-bearing invariant)
 
