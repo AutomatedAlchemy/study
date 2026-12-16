@@ -1407,8 +1407,9 @@ def _assemble_onboard_prompt() -> str:
     )
 
 
-def do_add() -> int:
+def do_add(*, dry: bool = False) -> int:
     """Launch an interactive onboarding session (inline: takes over the menu terminal).
+    With `dry` it only shows the launch.
 
     Returns:
         Process exit code integer.
@@ -1416,9 +1417,11 @@ def do_add() -> int:
     root = _material_root()
     workdir = root if os.path.isdir(root) else str(Path.home())
     inner = [
-        *_backend_launch(_assemble_onboard_prompt(), workdir),
+        *_backend_launch(_assemble_onboard_prompt(), workdir, dry=dry),
         *_opening_args(opening_message_onboard()),
     ]
+    if dry:
+        return _show_launch(inner, workdir)
     env = _launch_env()
     os.chdir(workdir)
     executable = inner[0]
@@ -4696,7 +4699,7 @@ def _main() -> int:
         print(f"Not in registry: {ap}")
         return 1
     if args.add:
-        return do_add()
+        return do_add(dry=args.dry_run)
 
     # The menu is the interactive route only. The inspection flags stay
     # non-interactive and fall back to the registry default, so they remain

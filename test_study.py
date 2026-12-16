@@ -1307,10 +1307,10 @@ def test_agy_dry_run_fetches_no_token_and_writes_none(tmp_path, monkeypatch, cap
     assert "Tutor Board ist unter agy aus" not in out
 
 
-@pytest.mark.parametrize("flags", [["--begleiter"], ["--quickie"], ["--gaertner"]])
+@pytest.mark.parametrize("flags", [["--begleiter"], ["--quickie"], ["--gaertner"], ["--add"]])
 def test_agy_dry_run_of_the_session_modes_launches_nothing(tmp_path, monkeypatch, capsys, flags):
-    """`--dry-run` with --begleiter, --quickie or --gaertner only shows the launch:
-    no token, no exec, no konsole, no Quickie counted."""
+    """`--dry-run` with --begleiter, --quickie, --gaertner or --add only shows the
+    launch: no token, no exec, no konsole, no Quickie counted."""
     _, calls = _board_env(tmp_path, monkeypatch)
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
     ws = _courses(tmp_path, "a")[0]

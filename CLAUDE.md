@@ -59,7 +59,7 @@ defaults `~/.config/study/wochenvorbereitung.env`/`BOARD_LINK`; read with
 `wv.read_env_value`), `_fetch_bearer` (5 s timeout here, 60 s for the Wochenvorbereitung), then `mcp_config.json` with the header, mode 600,
 rewritten each time (the folder name hashes prompt, course file and board URL, not the
 token). Any failure leaves tutor-board out and prints one line. `--dry-run` (every launch
-mode, Begleiter, Quickie and Gärtner included) passes `dry` down to `_agy_session_dir`: no `_agy_board_entry`, so no network and no token, and
+mode, Begleiter, Quickie, Gärtner and onboarding included) passes `dry` down to `_agy_session_dir`: no `_agy_board_entry`, so no network and no token, and
 `mcp_config.json` stays as it is (a running session may use the same folder);
 `_show_launch` says the board entry is missing. The gemini text of `_board_login_hint`/`_board_engine_rule` says there is no login and what to check when the tools are missing. Neither link nor token goes
 to output or messages. `_prompt_dir` removes `agy-<16 hex>` folders older than a day.
@@ -348,7 +348,7 @@ has no editor for a mode's text any more, because the instructions are multi-lin
 `_text_input` is one line; for the same reason `p` on a `↳` row adds one line for that
 start instead of editing the text. `p` elsewhere is the one-off Auftrag (`--auftrag`).
 `--dry-run` prints the launch for `--new-mode` and `--auftrag` (`_show_launch`). The same holds for
-`--begleiter`, `--quickie` and `--gaertner`: a dry Quickie is not counted for the streak.
+`--begleiter`, `--quickie`, `--gaertner` and `--add`: a dry Quickie is not counted for the streak.
 
 ## Gärtner: maintenance by chat, plan before change
 
