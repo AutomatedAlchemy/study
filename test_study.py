@@ -2091,6 +2091,24 @@ def test_the_opencode_install_runs_the_downloaded_script_with_bash(opencode_inst
     assert str(tmp_path / ".opencode" / "bin") in m.os.environ["PATH"].split(m.os.pathsep)
 
 
+def test_ctrl_d_at_the_opencode_question_means_no(opencode_install):
+    def eof(q):
+        raise EOFError
+    assert m._install_opencode(ask=eof) is False
+    assert opencode_install["urls"] == [] and opencode_install["runs"] == []
+
+
+def test_a_broken_opencode_download_is_reported_not_raised(opencode_install, monkeypatch, capsys):
+    import http.client
+    import urllib.request
+    def broken(url, timeout=None):
+        raise http.client.IncompleteRead(b"#!/bin/ba")
+    monkeypatch.setattr(urllib.request, "urlopen", broken)
+    monkeypatch.setattr(m.sys.stdout, "isatty", lambda: True, raising=False)   # capsys swapped stdout
+    assert m._install_opencode(ask=lambda q: "y") is False
+    assert "IncompleteRead" in capsys.readouterr().out and opencode_install["runs"] == []
+
+
 def test_the_opencode_install_never_runs_without_a_terminal(opencode_install, monkeypatch, capsys):
     monkeypatch.setattr(m.sys.stdin, "isatty", lambda: False, raising=False)
     assert m._install_opencode(ask=lambda q: "y") is False

@@ -3658,6 +3658,7 @@ def _install_opencode(ask=input) -> bool:
     this process gets the folder on its PATH too, so the launch finds opencode without
     a new shell.
     """
+    import http.client
     import tempfile
     import urllib.request
     if os.name != "posix" or not shutil.which("bash"):
@@ -3670,9 +3671,12 @@ def _install_opencode(ask=input) -> bool:
     if not interactive:
         print("opencode wird nur im interaktiven Menü installiert.")
         return False
-    answer = ask(f"opencode installieren? Das Skript von {OPENCODE_INSTALL_URL} wird geladen und mit "
-                 "bash ausgeführt. Es legt opencode in ~/.opencode/bin ab und trägt diesen Ordner "
-                 "in der Shell-rc (z.B. ~/.bashrc) in den PATH ein. [y/N] ")
+    try:
+        answer = ask(f"opencode installieren? Das Skript von {OPENCODE_INSTALL_URL} wird geladen und mit "
+                     "bash ausgeführt. Es legt opencode in ~/.opencode/bin ab und trägt diesen Ordner "
+                     "in der Shell-rc (z.B. ~/.bashrc) in den PATH ein. [y/N] ")
+    except EOFError:        # Ctrl-D at the question means no
+        return False
     if answer.strip().lower() not in ("y", "yes", "j", "ja"):
         return False
     path = None
@@ -3682,7 +3686,7 @@ def _install_opencode(ask=input) -> bool:
             with urllib.request.urlopen(OPENCODE_INSTALL_URL, timeout=60) as resp:
                 shutil.copyfileobj(resp, fh)
         subprocess.run(["bash", path], check=False)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, http.client.HTTPException) as exc:
         print(f"Download oder Installation fehlgeschlagen: {type(exc).__name__}")
     finally:
         if path:
