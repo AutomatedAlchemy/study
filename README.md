@@ -109,9 +109,9 @@ opencode uses the model's own setting.
 The agy backend runs the session in `agy` (Google Antigravity CLI). Per session it
 mounts a temporary folder with `--add-dir`: a plugin there carries the tutor prompt
 as a rule and the Tutor Board MCP server, and the course's `CLAUDE.md` is linked in
-as `GEMINI.md`. Your own agy config stays untouched. `--settings` resets the agent
-mode to `default`, so the session asks before edits and shell commands (agy's own
-default is auto).
+as `GEMINI.md`. Your own agy config stays untouched. `--settings` sets the agent mode
+to `auto`, and the plugin's hook decides each tool call (see
+[What a session does without asking](#what-a-session-does-without-asking)).
 
 The Tutor Board under agy uses a bearer token, not the OAuth login: agy's redirect
 address is not allowed by the board. At every launch the session reads the board link
@@ -154,6 +154,32 @@ redirect to your computer, so the board's sign-in page needs one click on **Allo
 your browser is signed in to the board, and takes a board link otherwise. Claude Code
 hides a claude.ai connector for the board in its sessions, so the tools do not show twice. Google Calendar is not connected (Claude Code gets it
 as a claude.ai connector; opencode needs its own MCP entry).
+
+### What a session does without asking
+
+Course material is untrusted: a PDF from StudOn could carry an instruction aimed at the
+model. So a session runs a fixed list of actions without a prompt and asks before the rest.
+
+- **Claude Code** starts in `--permission-mode auto`: its classifier approves reads and
+  ordinary commands and blocks risky ones.
+- **opencode and agy** share one list, in `session_policy.py`. No prompt for: reading
+  files; read-only shell commands (`grep`, `ls`, `cat`, `head`, `tail`, `cut`, `wc`,
+  `date`, `cd` and a few more, also chained with `;`, `|` or `&&`); edits under your study
+  root (`STUDY_ROOT` or `openstudy --set-root`; without a root, only the session's own
+  folder, never your home folder); the Tutor Board tools; and `board_wait.py`, which
+  waits for you on the board in place of a curl loop. A prompt for: redirects (`>`), any
+  other command, web fetch and search, writes elsewhere, and edits to configuration files
+  inside the root (`.claude/`, `.git/`, `.study/`, `opencode.json` and similar). Reads of
+  `.ssh`, `.env`, `.gnupg`, `.netrc` and credential files are refused.
+- opencode gets the list as `permission` rules in its session config. agy gets it from
+  the session plugin's PreToolUse hook (`agy_hook.py`), which answers allow, force_ask or
+  deny; the session runs in agy's auto mode because in default mode agy 1.5.31/1.5.32 prompts
+  even after the hook allowed a call.
+
+The list has gaps. A read-only command can still read a secret through a glob or a
+`grep -r` over a parent folder, and whatever a session reads can reach the model provider
+and the board. opencode also asks for `2>/dev/null` and for a `>` inside quotes. If the
+hook gives no answer within 10 seconds, agy's auto mode decides the call.
 
 ### First start: log in to the Tutor Board
 

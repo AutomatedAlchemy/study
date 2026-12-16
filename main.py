@@ -91,6 +91,7 @@ if "--advertise" in sys.argv:
 
 import argparse
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -197,6 +198,7 @@ if str(SCRIPT_DIR) not in sys.path:
 import courses as course_list  # noqa: E402  (sibling module, see above)
 import icon as course_icon  # noqa: E402
 import wochenvorbereitung as wv  # noqa: E402
+import session_policy as policy  # noqa: E402
 
 
 def _material_root() -> str:
@@ -561,7 +563,8 @@ def _agy_session_dir(prompt: str, workdir: str) -> str:
 
     The board entry carries a bearer token (`_agy_board_entry`), so the file is
     mode 600 and written anew at every launch. Without a token the board is left out
-    and one line says how to switch it on.
+    and one line says how to switch it on. ``hooks.json`` runs agy_hook.py before
+    every tool call, with `_edit_roots(workdir)` as its arguments.
     """
     import hashlib
     course_md = Path(workdir) / "CLAUDE.md"
@@ -586,6 +589,11 @@ def _agy_session_dir(prompt: str, workdir: str) -> str:
     _write_private_text(plugin_dir / "mcp_config.json",
                         json.dumps(mcp_payload, ensure_ascii=False))
     (rules_dir / "AGENTS.md").write_text(prompt, encoding="utf-8")
+    hook = " ".join(shlex.quote(a) for a in
+                    [sys.executable or "python3", str(SCRIPT_DIR / "agy_hook.py"), *_edit_roots(workdir)])
+    (plugin_dir / "hooks.json").write_text(json.dumps(
+        {"study-gate": {"PreToolUse": [{"matcher": "*", "hooks": [
+            {"type": "command", "command": hook, "timeout": 10}]}]}}), encoding="utf-8")
     course_link = session_dir / "GEMINI.md"
     if course_md.is_file():
         if course_link.is_symlink() or course_link.exists():
@@ -599,8 +607,8 @@ def _agy_session_dir(prompt: str, workdir: str) -> str:
     return str(session_dir)
 
 
-BOARD_MCP_NAME = "tutor-board"
-BOARD_MCP_URL = "https://board.probable.work/mcp"
+BOARD_MCP_NAME = policy.BOARD_MCP_NAME
+BOARD_MCP_URL = policy.BOARD_MCP_URL
 # Both engines get the board as their own MCP entry (2026-11-18). The engine then
 # does the OAuth itself with a redirect to this computer, and for that redirect the
 # board's sign-in page offers a one-click Allow to a browser that is signed in on
@@ -629,19 +637,17 @@ def _claude_board_args() -> list[str]:
     return args
 
 
-# What an interactive opencode session asks the user before it does. The sessions read
-# StudOn material, which is untrusted, so nothing that changes files, runs commands,
-# fetches URLs or leaves the course folder happens without a yes. Key names as opencode
-# 2.5.1 parses its `permission` config: `bash` is its `shell` action, `edit` also
-# covers write and patch.
-INTERACTIVE_OPENCODE_PERMISSION = {"edit": "ask", "bash": "ask", "webfetch": "ask",
-                                   "external_directory": "ask"}
+# Session-only settings for interactive agy sessions. The study plugin's PreToolUse
+# hook (agy_hook.py) is the gate: it answers allow, force_ask or deny from
+# session_policy.py. In auto mode agy follows that answer; in default mode it prompts
+# even after an allow (agy 1.5.31/1.5.32), so the session runs in auto mode whatever the
+# user's ~/.gemini/antigravity-cli/settings.json says.
+INTERACTIVE_AGY_SETTINGS = {"agentMode": "auto"}
 
 
-# Session-only settings for interactive agy sessions: empty agentMode resets to
-# default mode (asks before file edits and shell commands), even when the user's
-# ~/.gemini/antigravity-cli/settings.json sets auto or accept-edits.
-INTERACTIVE_AGY_SETTINGS = {"agentMode": ""}
+def _edit_roots(workdir: str) -> "list[str]":
+    """The folders an interactive opencode or agy session edits without asking."""
+    return policy.edit_roots(_study_root(), workdir)
 
 
 def _backend_launch(prompt: str, workdir: str) -> list[str]:
@@ -653,16 +659,21 @@ def _backend_launch(prompt: str, workdir: str) -> list[str]:
     effort go in `OPENCODE_CONFIG_CONTENT` unless the pick is `standard`.
     gemini (agy): mounts an ephemeral plugin dir via `--add-dir` that injects the
     prompt (`rules/AGENTS.md`), the course `CLAUDE.md` (as `GEMINI.md`) and the
-    `tutor-board` MCP server (`mcp_config.json`). `--settings` resets `agentMode`
-    to default so interactive sessions ask before edits and commands.
+    `tutor-board` MCP server (`mcp_config.json`). `--settings` sets `agentMode`
+    to auto, and the plugin's hook (agy_hook.py) decides each tool call.
+
+    The sessions read StudOn material, which is untrusted. claude runs in auto mode;
+    opencode and agy run without a prompt only what session_policy.py lists (reads,
+    read-only commands, edits in `_edit_roots`, the board and board_wait.py) and ask
+    for the rest.
     """
     if ENGINE == "claude":
         # --mcp-config and --settings take several values each, so they stand before
         # another flag, never last: the opening message is a positional argument.
-        # --permission-mode default: the session asks before edits and commands, even
-        # when the user's settings make auto or acceptEdits their default mode.
+        # --permission-mode auto: the classifier approves ordinary reads, edits and
+        # commands and blocks risky ones, whatever the user's default mode is.
         return ["claude", *_claude_board_args(),
-                "--permission-mode", "default",
+                "--permission-mode", "auto",
                 "--model", _select_model(), "--effort", _select_effort(),
                 "--append-system-prompt", prompt]
     if ENGINE == "gemini":
@@ -691,7 +702,7 @@ def _backend_launch(prompt: str, workdir: str) -> list[str]:
     config: dict = {
         "instructions": instructions,
         "mcp": {"servers": {BOARD_MCP_NAME: {"type": "remote", "url": _board_mcp_url()}}},
-        "permission": dict(INTERACTIVE_OPENCODE_PERMISSION),
+        "permission": policy.opencode_permission(_edit_roots(workdir), workdir),
     }
     model = _select_model()
     if model != OPENCODE_STANDARD:
@@ -1044,6 +1055,18 @@ def _board_login_hint() -> str:
             f"wähle {BOARD_MCP_NAME} und melde dich an. {how}")
 
 
+def _board_wait_rule() -> str:
+    """How opencode and agy wait for the user: board_wait.py in place of the server's
+    curl loop, because their permission rules let exactly that command run unasked."""
+    return (
+        "Warten auf den User (Übergabe, Übersicht, „Weiter → QKnn“): ruf wait_url des "
+        "Board-MCP auf und nimm statt der Curl-Schleife aus dessen Anleitung genau diesen "
+        f"Befehl, die URL in doppelten Anführungszeichen: `{policy.board_wait_command()} "
+        "\"<URL aus wait_url>\"`. Er wartet, erneuert sich mit `renew` und endet, sobald der "
+        "User etwas tut; dann liest du das Board (read_board oder read_chat, wie `next` sagt)."
+    )
+
+
 def _board_engine_rule() -> str:
     """Engine-specific board rules. All engines get the login rule. opencode and
     gemini (agy) also get how to wait (Claude Code's Monitor does not exist there);
@@ -1063,20 +1086,17 @@ def _board_engine_rule() -> str:
             f"oder meldet er eine fehlende Anmeldung, sag dem User: „{_board_login_hint()}“ Bitte "
             "niemals im Chat um einen Board-Link und baue keinen eigenen Shell-Client; "
             "die Anmeldung läuft nur über /mcp.\n"
-            "Warten auf den User (Übergabe, Übersicht, „Weiter → QKnn“): ruf wait_url des "
-            "Board-MCP auf und starte die Curl-Schleife mit `renew` aus dessen Anleitung "
-            "als Hintergrund-Shell (`run_command` mit kurzem `WaitMsBeforeAsync`); agy meldet "
-            "sich automatisch, wenn sie endet. Kein Turn endet nach einer Übergabe ohne laufenden Wait.\n"
+            f"{_board_wait_rule()} Starte ihn als Hintergrund-Shell (`run_command` mit kurzem "
+            "`WaitMsBeforeAsync`); agy meldet sich automatisch, wenn er endet. Kein Turn endet "
+            "nach einer Übergabe ohne laufenden Wait.\n"
         )
     return (
         f"Die Tutor-Board-Tools gehören dem MCP-Server {BOARD_MCP_NAME}. Fehlen sie "
         f"oder meldet er needs_auth, sag dem User: „{_board_login_hint()}“ Bitte "
         "niemals im Chat um einen Board-Link und baue keinen eigenen Shell-Client; "
         "die Anmeldung läuft nur über /mcps.\n"
-        "Warten auf den User (Übergabe, Übersicht, „Weiter → QKnn“): ruf wait_url des "
-        "Board-MCP auf und starte die Curl-Schleife mit `renew` aus dessen Anleitung "
-        "als Hintergrund-Shell; opencode meldet sich, wenn sie endet. Kein Turn endet "
-        "nach einer Übergabe ohne laufenden Wait.\n"
+        f"{_board_wait_rule()} Starte ihn als Hintergrund-Shell; opencode meldet sich, "
+        "wenn er endet. Kein Turn endet nach einer Übergabe ohne laufenden Wait.\n"
     )
 
 

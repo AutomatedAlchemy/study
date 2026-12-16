@@ -1199,7 +1199,7 @@ def test_gemini_launch_argv(tmp_path, monkeypatch):
     ws, argv = _agy_argv(tmp_path, monkeypatch)
     assert argv[0] == "agy"
     assert "-p" not in argv and "--print" not in argv      # interactive session
-    assert json.loads(argv[argv.index("--settings") + 1]) == {"agentMode": ""}
+    assert json.loads(argv[argv.index("--settings") + 1]) == {"agentMode": "auto"}
     assert argv[argv.index("--model") + 1] == "gemini-4-hydrogen"   # fresh registry
     assert argv[argv.index("--effort") + 1] == "medium"
     sess = Path(argv[argv.index("--add-dir") + 1])

@@ -626,6 +626,9 @@ build may still carry a model this one does not know, and that value falls back 
 | `templates/LERNLOOP_TEMPLATE.md` | the Lern-Loop procedure stamped into new workspaces |
 | `templates/media/*.md` | per-medium mechanics, appended to the system prompt |
 | `templates/tools/blatt_finder.py` | Blatt-Finder: validates a question→sheet mapping and builds the page; `--help` is the procedure |
+| `session_policy.py` | what interactive opencode and agy sessions may do without asking; stdlib |
+| `agy_hook.py` | the agy session plugin's PreToolUse hook, answers from `session_policy.agy_decision` |
+| `board_wait.py` | waits on the board's own wait URL for opencode and agy sessions; stdlib |
 | `wochenvorbereitung.py` | Wochenvorbereitung logic (config, timetable, state, phases, prompt, result schema, cards, tool lists); pure, stdlib |
 | `templates/systemd/*` | timer and service templates for the four phases; not installed by the launcher |
 | `test_wochenvorbereitung.py` | offline tests for that mode |
@@ -760,12 +763,27 @@ without a person. Invariants:
 - **The nvm PATH fix in `_launch_env()` is not optional.** A `.desktop` launch
   inherits the graphical session's PATH, which lacks the nvm bin dir where `claude`
   and `node` live — without it the icon opens a konsole that immediately closes.
-- **Interactive sessions ask before they change anything.** claude starts with
-  `--permission-mode default`, so a user whose settings default to auto or acceptEdits
-  still gets asked. opencode gets `INTERACTIVE_OPENCODE_PERMISSION` in its config:
-  `edit`, `bash`, `webfetch` and `external_directory` are `ask`. The key names are the
-  ones opencode 2.5.1 parses (`bash` becomes its `shell` action). Untested: whether the
-  user's own opencode config or an agent's `permission` block can loosen this again.
+- **Interactive sessions run a fixed list without asking** (owner, 2026-12-16: "opencode nor
+  agy must not interrupt like this"; policy "Allow-list, per user root"). claude starts with
+  `--permission-mode auto`. opencode and agy take one list from `session_policy.py`: reads,
+  `READ_ONLY_COMMANDS` (chained too), edits under `edit_roots` (the study root and the
+  session folder, never `$HOME` or above), board tools, `board_wait.py`; secrets
+  (`SECRET_MARKERS`) are refused, config files under the root (`CONFIG_MARKERS`) and the
+  rest ask. Tested facts (2026-12-16):
+  - opencode 2.5.1 matches an edit path **relative to the session folder** when the file is
+    inside it (`notiz.md`, `../x` inside a surrounding git repo) and absolute otherwise.
+    So `opencode_permission` allows a relative `*` only when the session folder lies in a
+    root, asks for `/*`, `..` and `../*`, then allows `<root>/**`, then asks for the config
+    markers in both forms, then denies secrets. The edit tools' argument is `path`.
+  - agy 1.5.31/1.5.32 prompts in default mode even after the hook answered `allow`, and in auto
+    mode a plain `ask` runs unasked. So `INTERACTIVE_AGY_SETTINGS` is `agentMode: auto` and
+    `agy_hook.py` sends `force_ask`. Verified: print mode refuses `force_ask`, the window
+    shows "Requesting permission" with the hook's reason. A hook that times out (10 s) or
+    cannot start leaves the call to auto mode.
+  - The board wait runs `board_wait.py` (fixed path, URL checked against the board's own
+    wait address) in place of the curl loop, so it can be on the allow list.
+  Gaps: globs and `grep -r` can still read a secret, the provider and the board see what
+  the session reads, opencode's `*>*` also asks for `2>/dev/null` and a quoted `>`.
 
 ## Tests
 
