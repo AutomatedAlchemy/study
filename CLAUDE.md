@@ -770,8 +770,10 @@ without a person. Invariants:
   session folder, never `$HOME` or above), board tools, `board_wait.py`; secrets
   (`SECRET_MARKERS` anywhere in a path or command, `SECRET_ENDINGS` at a path's end, so
   `tokenizer.py` stays readable) are refused, config files under the root (`CONFIG_MARKERS`)
-  and the rest ask. Before adding a marker, check the study root's file names for it: the
-  2026-12-16 set refuses none of its 25,957 files. Tested facts (2026-12-16):
+  and the rest ask. A word with a `SECRET_ENDING` in a shell command asks instead of being
+  refused (`grep eos_token x.py`; a refusal cannot be approved). Before adding a marker, run
+  `has_secret` over every path under the study root: on 2026-12-16 it refused none of 28,105.
+  Tested facts (2026-12-16):
   - opencode 2.5.1 matches an edit path **relative to the session folder** when the file is
     inside it (`notiz.md`, `../x` inside a surrounding git repo) and absolute otherwise.
     So `opencode_permission` allows a relative `*` only when the session folder lies in a
@@ -786,7 +788,8 @@ without a person. Invariants:
     wait address) in place of the curl loop, so it can be on the allow list.
   Gaps: globs and `grep -r` can still read a secret, the provider and the board see what
   the session reads, opencode's `*>*` also asks for a quoted `>`. A trailing `2>/dev/null`
-  or `2>&1` on a read-only command runs unasked (owner, 2026-12-16; `STDERR_ENDINGS`).
+  or `2>&1` on a read-only command runs unasked (owner, 2026-12-16; `STDERR_ENDINGS`); after
+  any other command, `board_wait.py` included, it asks in both engines.
 
 ## Tests
 

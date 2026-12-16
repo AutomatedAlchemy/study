@@ -14,8 +14,9 @@ only what cannot change anything or send anything away:
 
 Everything else asks: other commands, redirects (`>`) other than a trailing
 `2>/dev/null` or `2>&1` on a read-only command, command substitution, web fetch and
-search, writes outside the root. Paths that look like secrets (SECRET_MARKERS)
-are refused. Claude Code gets the same from its auto mode and is not configured here.
+search, writes outside the root. Paths that look like secrets (SECRET_MARKERS
+anywhere, SECRET_ENDINGS at the end) are refused; in a shell command a word with a
+SECRET_ENDING asks, because it may be a search term. Claude Code gets the same from its auto mode and is not configured here.
 
 opencode takes these as pattern rules (`opencode_permission`), last match wins. Tested
 on opencode 2.5.1 against a fake model (2026-12-16): it checks a shell command per
@@ -53,13 +54,14 @@ READ_ONLY_COMMANDS = (
 SECRET_MARKERS = (
     ".ssh", ".env", ".gnupg", ".netrc", "credential", "id_rsa", "id_ed25519", ".pem",
     "/.gemini/", "opencode/auth", "opencode.db", "opencode/service.json", "mcp_config",
-    "client_secret", "refresh_token", ".token", "/auth.json", "/gh/hosts", "/.docker/config",
+    "client_secret", "/auth.json", "/gh/hosts", "/.docker/config",
 )
 
 # A path that ends in one of these is refused too (`~/.example_env`,
-# `~/.example-token`, `api.key`). Only at the end of a path, so `tokenizer.py` and
-# `local_atomic_envs.py` stay readable.
-SECRET_ENDINGS = ("_env", "_token", "-token", ".key")
+# `~/.example-token`, `api.key`, `svc.token`). Only at the end of a path, so
+# `tokenizer.py` and `local_atomic_envs.py` stay readable. In a shell command the same
+# word may be a search term (`grep eos_token model.py`), so there it asks instead.
+SECRET_ENDINGS = ("_env", "_token", "-token", ".token", ".key")
 _SECRET_END = re.compile(
     "(?:" + "|".join(map(re.escape, SECRET_ENDINGS)) + r")(?=$|[\s'\"`;|&()<>])")
 
@@ -91,8 +93,9 @@ def board_wait_command() -> str:
     return f"python3 {shlex.quote(str(BOARD_WAIT))}"
 
 
-def has_secret(text: str) -> bool:
-    return any(m in text for m in SECRET_MARKERS) or bool(_SECRET_END.search(text))
+def has_secret(path: str) -> bool:
+    """True for a path that looks like a secret file."""
+    return any(m in path for m in SECRET_MARKERS) or path.endswith(SECRET_ENDINGS)
 
 
 def is_config(path: str) -> bool:
@@ -131,9 +134,12 @@ def opencode_permission(roots: list[str], workdir: str | None = None) -> dict:
     ask unless they lie under a root.
     """
     deny = {f"*{m}*": "deny" for m in SECRET_MARKERS}
-    for end in SECRET_ENDINGS:   # a path, or a shell sub-command, that ends there
-        deny.update({f"*{end}": "deny", f"*{end} *": "deny",
-                     f"*{end}\"*": "deny", f"*{end}'*": "deny"})
+    path_deny = {**deny, **{f"*{end}": "deny" for end in SECRET_ENDINGS}}
+    # In a shell command an ending may be a search term, so it asks there.
+    shell_ask = {}
+    for end in SECRET_ENDINGS:
+        shell_ask.update({f"*{end}": "ask", f"*{end} *": "ask",
+                          f"*{end}\"*": "ask", f"*{end}'*": "ask"})
     real = os.path.realpath(workdir) if workdir else ""
     inside = bool(real) and any(_under(real, os.path.realpath(r)) for r in roots)
     edit: dict = {"*": "allow" if inside else "ask"}
@@ -143,7 +149,7 @@ def opencode_permission(roots: list[str], workdir: str | None = None) -> dict:
         edit.update({f"{root}/**": "allow" for root in roots})
         edit.update({f"*{m}*": "ask" for m in CONFIG_MARKERS})
         edit.update({f"{m[1:]}*": "ask" for m in CONFIG_MARKERS})
-    edit.update(deny)
+    edit.update(path_deny)
     shell: dict = {"*": "ask"}
     for name in READ_ONLY_COMMANDS:
         shell[name] = "allow"
@@ -155,12 +161,13 @@ def opencode_permission(roots: list[str], workdir: str | None = None) -> dict:
             shell[f"{name} {end}"] = "allow"
             shell[f"{name} * {end}"] = "allow"
     shell["*>*>*"] = "ask"            # a second redirect in front of the ending
+    shell.update(shell_ask)
     shell.update(deny)
     return {
-        "read": {"*": "allow", **deny},
+        "read": {"*": "allow", **path_deny},
         "edit": edit,
         "bash": shell,
-        "external_directory": {"*": "allow", **deny},
+        "external_directory": {"*": "allow", **path_deny},
         "webfetch": "ask",
         "websearch": "ask",
     }
@@ -181,6 +188,7 @@ _SEPARATORS = {";", "|", "&&", "||"}
 # the error output. Exactly these spellings, with one space before them, as opencode's
 # patterns match them.
 STDERR_ENDINGS = ("2>/dev/null", "2>&1")
+_STDERR_MARK = "\x00stderr"   # stands in for a dropped ending; NUL never reaches here
 _STDERR_END = re.compile(
     r"(?<=\S) (?:" + "|".join(map(re.escape, STDERR_ENDINGS)) + r")(?=\s*(?:$|;|\|\||\||&&))")
 
@@ -190,15 +198,19 @@ def shell_decision(command: str) -> str:
     rules decide it: every sub-command must be a read-only command or board_wait.py,
     with no redirect (a trailing `2>/dev/null` or `2>&1` excepted), substitution,
     background job or variable expansion."""
-    if has_secret(command):
+    if any(m in command for m in SECRET_MARKERS):
         return "deny"
+    if _SECRET_END.search(command):
+        return "ask"            # a word ending like a secret file: a file or a search term
+    if "\x00" in command:
+        return "ask"
     # Anything the shell expands or that starts another command or writes a file.
     if any(ch in command for ch in ("`", "$", "\n", "\r")):
         return "ask"
     # A trailing `2>/dev/null` or `2>&1` before a separator or the end is dropped; any
     # other `>` stays and asks below. The endings hold no quote, so dropping one inside
     # a quoted string changes only that string.
-    command = _STDERR_END.sub("", command)
+    command = _STDERR_END.sub(" " + _STDERR_MARK, command)
     try:
         lexer = shlex.shlex(command, posix=True, punctuation_chars=";|&()<>")
         lexer.whitespace_split = True
@@ -216,7 +228,11 @@ def shell_decision(command: str) -> str:
             segments[-1].append(tok)
     wait = str(BOARD_WAIT)
     for seg in segments:
-        if not seg:
+        if seg and seg[-1] == _STDERR_MARK:
+            seg = seg[:-1]
+            if not seg or seg[0] not in READ_ONLY_COMMANDS:
+                return "ask"    # the ending counts after a read-only command only
+        if not seg or _STDERR_MARK in seg:
             return "ask"
         if "=" in seg[0]:
             return "ask"        # VAR=value cmd

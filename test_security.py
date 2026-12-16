@@ -170,29 +170,62 @@ def test_other_command_lines_ask(command):
 
 
 @pytest.mark.parametrize("command", [
-    "cat ~/.ssh/id_ed25519", "grep KEY .env", "head ~/.netrc", "cat ~/.example_env",
-    "head -c 9 ~/.service_token", "cat ~/.example-token | wc -c",
+    "cat ~/.ssh/id_ed25519", "grep KEY .env", "head ~/.netrc",
     'cat "/run/user/1000/study/agy-0123456789abcdef/mcp_config.json"',
-    "cat ~/.config/app/api.key", "grep -a x ~/.local/share/opencode/opencode.db",
-    "cat ~/.config/gh/hosts.yml", "cat ~/.config/cloud/refresh_token",
+    "grep -a x ~/.local/share/opencode/opencode.db", "cat ~/.config/gh/hosts.yml",
+    "cat ~/Downloads/client_secret_1.json",
 ])
 def test_secret_paths_are_refused(command):
     assert m.policy.shell_decision(command) == "deny"
 
 
 @pytest.mark.parametrize("command", [
+    "cat ~/.example_env", "head -c 9 ~/.service_token", "cat ~/.example-token | wc -c",
+    "cat ~/.config/app/api.key", "cat ~/.config/cloud/refresh_token",
+    "cat ~/.config/x/svc.token", "grep -n eos_token model.py", "cd ml_env",
+    "ls 'local_env Übung'",
+])
+def test_words_ending_like_a_secret_file_ask_in_a_command(command):
+    # the user can approve a search term; a refusal could not be approved
+    assert m.policy.shell_decision(command) == "ask"
+
+
+@pytest.mark.parametrize("command", [
     "cat notebooks/week06_local_atomic_envs.py", "grep -n tokenizer kapitel3.md",
     "ls Vorlesung/keynote_folien", "grep -c _env_ notizen.md",
+    "grep -n self.tokenizer model.py", "head vocab.tokens",
 ])
 def test_names_that_only_look_like_secrets_stay_readable(command):
     assert m.policy.shell_decision(command) == "allow"
 
 
-def test_opencode_refuses_secret_endings_in_reads_and_commands(study, monkeypatch):
+@pytest.mark.parametrize("path, refused", [
+    ("/home/u/.example_env", True), ("/home/u/.config/x/api.key", True),
+    ("/home/u/.config/x/svc.token", True), ("/home/u/.example-token", True),
+    ("/s/local_env Übung/x.py", False), ("/s/tokenizer.py", False), ("/s/vocab.tokens", False),
+])
+def test_secret_paths_go_by_the_path_end(path, refused):
+    assert m.policy.has_secret(path) is refused
+    call = {"toolCall": {"name": "view_file", "args": {"AbsolutePath": path}}}
+    assert m.policy.agy_decision(call, []) == ("deny" if refused else "allow")
+
+
+def test_opencode_refuses_secret_files_and_asks_for_secret_words(study, monkeypatch):
     perm = m.policy.opencode_permission([str(study)], str(study))
-    for key in ("read", "external_directory", "bash"):
-        assert perm[key]["*_env"] == "deny" and perm[key]["*-token *"] == "deny"
-        assert perm[key]["*mcp_config*"] == "deny"
+    for key in ("read", "external_directory", "edit"):
+        assert perm[key]["*_env"] == "deny" and perm[key]["*.token"] == "deny"
+        assert perm[key]["*mcp_config*"] == "deny" and "*_env *" not in perm[key]
+    shell = perm["bash"]
+    assert shell["*_env"] == shell["*-token *"] == shell["*.key'*"] == "ask"
+    assert shell["*mcp_config*"] == "deny"
+    keys = list(shell)
+    assert keys.index("*_env") > keys.index("*>*>*") and keys.index("*.ssh*") > keys.index("*_env")
+
+
+def test_stderr_ending_counts_after_a_read_only_command_only():
+    assert m.policy.shell_decision(f'python3 {WAIT} "https://b/wait?t=x" 2>&1') == "ask"
+    assert m.policy.shell_decision("2>/dev/null") == "ask"
+    assert m.policy.shell_decision("cat f\x00stderr") == "ask"
 
 
 def _call(name, **args):
