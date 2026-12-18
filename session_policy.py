@@ -278,7 +278,8 @@ _SEPARATORS = {";", "|", "&&", "||"}
 # the error output. Exactly these spellings, with one space before them, as opencode's
 # patterns match them.
 STDERR_ENDINGS = ("2>/dev/null", "2>&1")
-_STDERR_MARK = "\x00stderr"   # stands in for a dropped ending; NUL never reaches here
+_STDERR_MARK = "\x00stderr"   # stands in for a dropped ending; a line with NUL asks
+                              # before its sub-commands are read
 _STDERR_END = re.compile(
     r"(?<=\S) (?:" + "|".join(map(re.escape, STDERR_ENDINGS)) + r")(?=\s*(?:$|;|\|\||\||&&))")
 
@@ -419,28 +420,36 @@ def _recursive_paths(seg: list[str]) -> list[str] | None:
     return words or ["."]
 
 
-def _cd(seg: list[str], cwds: set[str], roots: list[str]) -> bool:
-    """Check a `cd` against the roots and add where it may lead to `cwds`; False when
-    it asks: no target, `-`, a glob or brace, `~user`, CDPATH, or a target outside."""
+def _cd_targets(seg: list[str], cwds: set[str]) -> set[str] | None:
+    """Where a `cd` from `cwds` may lead, or None when that cannot be known: no target,
+    `-`, a glob or brace, `~user`, or CDPATH."""
     args = seg[1:]
     while args and re.fullmatch(r"-[LPe@]+", args[0]):
         args = args[1:]
     if args[:1] == ["--"]:
         args = args[1:]
     if len(args) != 1 or args[0] in ("", "-") or any(ch in args[0] for ch in "*?[{"):
-        return False
+        return None
     target = args[0]
     if target.startswith("~"):
         if target != "~" and not target.startswith("~/"):
-            return False
+            return None
         target = os.path.expanduser("~") + target[1:]
     elif not target.startswith("/") and os.environ.get("CDPATH"):
-        return False
+        return None
     found = set()
     for c in cwds:
         joined = os.path.join(c, target)
         found.update({os.path.normpath(joined), os.path.realpath(joined)})
-    if not all(_in_roots(p, roots) and _in_roots(os.path.realpath(p), roots) for p in found):
+    return found
+
+
+def _cd(seg: list[str], cwds: set[str], roots: list[str]) -> bool:
+    """Check a `cd` against the roots and add where it may lead to `cwds`; False when
+    it asks: a target `_cd_targets` cannot know, or a target outside."""
+    found = _cd_targets(seg, cwds)
+    if found is None or not all(
+            _in_roots(p, roots) and _in_roots(os.path.realpath(p), roots) for p in found):
         return False
     cwds.update(found)  # the cd may fail or run in a pipe, so the old folders stay
     return True
@@ -480,6 +489,21 @@ def _symlink_secret(seg: list[str], cwds: set[str]) -> bool:
     return False
 
 
+def _links_to_secret(segments: list[list[str]], cwds: set[str]) -> bool:
+    """True when a sub-command names a link to a secret. Follows each `cd` and `pushd`
+    wherever it may lead, inside the roots or not, so neither a `cd` nor an ask earlier
+    in the line hides the refusal."""
+    seen = set(cwds)
+    for seg in segments:
+        if not seg:
+            continue
+        if _symlink_secret(seg, seen):
+            return True
+        if seg[0] in ("cd", "pushd"):
+            seen.update(_cd_targets(seg, seen) or ())
+    return False
+
+
 def shell_decision(command: str, roots: list[str] | None = None,
                    cwd: str | None = None) -> str:
     """"allow", "ask" or "deny" for one shell command line run in `cwd` (default: this
@@ -496,13 +520,14 @@ def shell_decision(command: str, roots: list[str] | None = None,
     words = [w for w in _SHELL_WORD.findall(command) if w.endswith(SECRET_ENDINGS)]
     if any("/" in w or w.startswith((".", "~")) for w in words):
         return "deny"           # a path to a file that looks like a secret
-    if words:
-        return "ask"            # a bare word: a file in this folder or a search term
+    # An "ask" waits until every word has been checked for "deny" below, so a bare
+    # word or a `$` earlier in the line cannot turn a later `.e""nv` into "ask".
+    ask = bool(words)           # a bare word: a file in this folder or a search term
     if "\x00" in command:
-        return "ask"
+        ask = True
     # Anything the shell expands or that starts another command or writes a file.
     if any(ch in command for ch in ("`", "$", "\n", "\r")):
-        return "ask"
+        ask = True
     # A trailing `2>/dev/null` or `2>&1` before a separator or the end is dropped; any
     # other `>` stays and asks below. The endings hold no quote, so dropping one inside
     # a quoted string changes only that string.
@@ -524,17 +549,21 @@ def shell_decision(command: str, roots: list[str] | None = None,
             if found == "deny":
                 return "deny"
             if found:
-                return "ask"
+                ask = True
     segments: list[list[str]] = [[]]
     for tok in tokens:
         if tok in _SEPARATORS:
             segments.append([])
         elif set(tok) <= punct:
-            return "ask"        # redirects, subshells, `&`, `;;`, `|&` and the like
+            ask = True          # redirects, subshells, `&`, `;;`, `|&` and the like
         else:
             segments[-1].append(tok)
     roots = [os.path.realpath(r) for r in roots or [] if r]
     cwds = {os.path.realpath(cwd or os.getcwd())}
+    if _links_to_secret(segments, cwds):
+        return "deny"           # a link to a secret, in any sub-command, also after a cd
+    if ask:
+        return "ask"
     wait = str(BOARD_WAIT)
     decision = "allow"
     for seg in segments:
@@ -549,8 +578,6 @@ def shell_decision(command: str, roots: list[str] | None = None,
         if seg[0] == "printf" and any(w.startswith("-v") for w in seg[1:]):
             return "ask"        # `printf -v PATH x` sets a variable
         if seg[0] in READ_ONLY_COMMANDS:
-            if _symlink_secret(seg, cwds):
-                return "deny"
             if _segment(seg, cwds, roots) == "ask":
                 decision = "ask"
             continue

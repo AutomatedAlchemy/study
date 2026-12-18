@@ -424,7 +424,7 @@ HIDDEN_SECRETS = [
 ]
 
 UNNAMED_SECRETS = [
-    "cd /proc/self && cat environ", "cd ~/.config/gh && cat hosts.yml",
+    "cd ~/.config/gh && cat hosts.yml",
     "cd /home/alice/.docker && cat config.json", "cd && cat .e?v", "cd - && cat x",
     "cd .. && cd .. && cd .. && cat .e?v", "cd ../../.. && ls", "cd /tmp && cat a.txt || echo fehlt",
     "cd ~ && ls", "cd ~bob && ls", "cd -P /home/alice && ls",
@@ -517,6 +517,40 @@ def test_a_symlink_to_a_secret_is_refused_by_its_target(tmp_path):
     secret.write_text("x")
     (tmp_path / "notes").symlink_to(secret)
     assert m.policy.shell_decision("cat notes", [str(tmp_path)], str(tmp_path)) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    'cat eos_token .e""nv', 'cat environ .e""nv', 'cat $HOME/x .e""nv',
+    'cat x > y; cat .e""nv', "cat `x` {.e,x}nv",
+])
+def test_an_ask_earlier_in_the_line_does_not_hide_a_secret(command):
+    assert m.policy.shell_decision(command) == "deny"
+
+
+def test_a_link_to_a_secret_is_refused_after_a_sub_command_that_asks(tmp_path):
+    secret = tmp_path / "home" / ".example_env"
+    secret.parent.mkdir()
+    secret.write_text("x")
+    (tmp_path / "notes").symlink_to(secret)
+    for command in ("cat $X notes", "rm -v x; cat notes"):
+        assert m.policy.shell_decision(command, [str(tmp_path)], str(tmp_path)) == "deny"
+
+
+def test_a_link_to_a_secret_is_refused_after_a_cd(tmp_path):
+    secret = tmp_path / "home" / ".example_env"
+    secret.parent.mkdir()
+    secret.write_text("x")
+    root, out = tmp_path / "root", tmp_path / "out"
+    (root / "sub").mkdir(parents=True)
+    out.mkdir()
+    (root / "sub" / "notes").symlink_to(secret)
+    (out / "notes").symlink_to(secret)
+    for command in ("cd sub && cat notes", "rm x; cd sub; cat notes",
+                    "cd -P sub; cat notes", f"cd {out} && cat notes", "pushd sub; cat notes"):
+        assert m.policy.shell_decision(command, [str(root)], str(root)) == "deny", command
+    assert m.policy.shell_decision("cd sub && cat other", [str(root)], str(root)) == "allow"
+    if Path("/proc/self/environ").exists():      # the link /proc/self -> /proc/<pid>
+        assert m.policy.shell_decision("cd /proc/self && cat environ", [str(root)], str(root)) == "deny"
 
 
 def _opencode_alice():

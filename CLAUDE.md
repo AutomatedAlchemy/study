@@ -789,7 +789,10 @@ without a person. Invariants:
   folder outside (`--from-file` and `--to-file` count by any prefix, as getopt takes them),
   `printf -v`, and in agy a `grep_search` folder outside. In agy a `Cwd` outside turns an
   allow into ask, and a refusal stays a refusal (`agy_decision` runs `shell_decision`
-  first). A plain read of a named file outside the roots still runs in agy. Before changing a marker or the
+  first). Inside `shell_decision` an ask waits until every word and every sub-command
+  has been checked for a refusal, so `cat eos_token .e""nv`, `cat $X .e""nv` and
+  `rm x; cat <link to a secret>` are refused. The link check follows each `cd` and `pushd`
+  wherever it leads, so `cd sub && cat <link>` and `cd /proc/self && cat environ` are refused too. A plain read of a named file outside the roots still runs in agy. Before changing a marker or the
   word check, run `has_secret` and `shell_decision("cat " + path)` over every path under the
   study root: on 2026-12-16 they refused none of 28,115 and asked for none (`/environ` is
   a marker so `/proc/<pid>/environ` stays closed).
