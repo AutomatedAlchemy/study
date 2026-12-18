@@ -423,6 +423,10 @@ HIDDEN_SECRETS = [
     "wc --files0-from=/proc/self/envir\\on", 'grep -r x ~/.s"s"h', "cat .gemini/oauth_creds.json",
 ]
 
+# /proc/self is a link to /proc/<pid>, so shell_decision refuses this (the link check
+# follows the cd); opencode cannot follow it and asks.
+PROC_LINK = "cd /proc/self && cat environ"
+
 UNNAMED_SECRETS = [
     "cd ~/.config/gh && cat hosts.yml",
     "cd /home/alice/.docker && cat config.json", "cd && cat .e?v", "cd - && cat x",
@@ -550,7 +554,7 @@ def test_a_link_to_a_secret_is_refused_after_a_cd(tmp_path):
         assert m.policy.shell_decision(command, [str(root)], str(root)) == "deny", command
     assert m.policy.shell_decision("cd sub && cat other", [str(root)], str(root)) == "allow"
     if Path("/proc/self/environ").exists():      # the link /proc/self -> /proc/<pid>
-        assert m.policy.shell_decision("cd /proc/self && cat environ", [str(root)], str(root)) == "deny"
+        assert m.policy.shell_decision(PROC_LINK, [str(root)], str(root)) == "deny"
 
 
 def _opencode_alice():
@@ -567,7 +571,7 @@ IN_FOLDER = {"cat .e\\nv", "cat .*/.e?v", "ls -d .*"}
     "cd /home/alice/notes 2>/dev/null && cat x", "if cd /home/alice; then cat .e?v; fi",
     "cat\t/proc/self/env*", "head -n 9</proc/self/envi*", f"cat {ROOT}/x /proc/self/env* 2>/dev/null",
     f"cat /proc/self/env* {ROOT}/x", f"cat {ROOT}/a /home/alice/.e?v {ROOT}/b",
-    f"cd {ROOT}/Lernloops && cd .. && cat .e?v",
+    f"cd {ROOT}/Lernloops && cd .. && cat .e?v", PROC_LINK,
 ])
 def test_opencode_never_runs_a_bypass_unasked(command, alice):
     assert _oc_command(_opencode_alice(), command, COURSE) in ("ask", "deny")
@@ -590,7 +594,7 @@ def test_opencode_rules_are_never_looser_than_shell_decision(alice, workdir, exc
     """opencode cannot see `*`, `?` or `\\`, so it asks more often; the exceptions
     read inside the session folder only."""
     perm = m.policy.opencode_permission([ROOT], workdir)
-    looser = [c for c in HIDDEN_SECRETS + UNNAMED_SECRETS + STILL_UNASKED + sorted(IN_FOLDER) + ROOT_WORDS
+    looser = [c for c in HIDDEN_SECRETS + UNNAMED_SECRETS + STILL_UNASKED + sorted(IN_FOLDER) + ROOT_WORDS + [PROC_LINK]
               if _oc_command(perm, c, workdir) == "allow"
               and m.policy.shell_decision(c, [ROOT], workdir) != "allow"]
     assert set(looser) == exceptions
