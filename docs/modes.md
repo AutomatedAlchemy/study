@@ -161,8 +161,9 @@ Unlike a saved mode it cannot be revised, deleted or made daily.
 ## Wochenvorbereitung
 
 `openstudy --engine claude --wochenvorbereitung {woche,morgen,beginn,abend}` prepares the appointment tabs of
-the week on the Tutor Board without supervision. It is not a menu mode. Timers call it on
-a machine that reaches the board and the course folders. Unit templates are in
+the week on the Tutor Board without supervision. Timers call it on
+a machine that reaches the board and the course folders; the menu's row „Nachtjobs“ shows the runs
+and switches them, see below. Unit templates are in
 `templates/systemd/`; copy and enable them yourself, there is no installer for them.
 When a feed job imports the cards, let it start the `woche` and `morgen` services
 (`systemctl --user start study-wochenvorbereitung-morgen.service`) before its import and
@@ -175,6 +176,20 @@ appointment. The author's feed does this at 05:00.
 | `morgen` | daily 05:30 | Today's appointments: new files in the material folder? Then extend the tab. On a day without appointments: one Wiederholungs-Tab, see below |
 | `beginn` | Mon to Fri, every 5 minutes | Appointments that began 5 to 20 minutes ago: check at +5, +10, +15, close at +20 |
 | `abend` | daily 20:15 | Nachbereitung: for each appointment of today that has ended, append what was covered and 4 to 6 questions to its tab |
+
+**Nachtjobs in the menu:** the row „Nachtjobs“ (key `n`, or `openstudy --jobs` as plain text) lists
+the four phases with their last run, and under each one its extras and steps. `Enter` switches a
+row on or off, and the change is saved at once. On the command line:
+`--set-wochenvorbereitung job:abend off`, `--set-wochenvorbereitung schritt:<name> off`.
+
+- Everything without a switch is on. The timers keep running; a phase that is off ends at once
+  without a run. `--termin ID` runs anyway.
+- The commands of the steps are shown by name only and cannot be changed in the menu.
+- The machine that runs the jobs writes one file per phase to `<state_dir>/jobs/`. Sync `state_dir`
+  and the registry, and the page works on your other machines too. A switch set there counts
+  once it has synced.
+- „überfällig“ means no report for 30 hours (`woche`: 7.5 days), „abgebrochen“ that a run never
+  reported its end. `beginn` runs every five minutes and reports a check without work once a day.
 
 A file counts as new when its `file_history` timestamp in the material folder's
 `METADATA.md` is later than the stored one. When nothing is new, no model runs. When the
@@ -218,10 +233,10 @@ material was not synchronised today, the run records that instead of a result.
   forge, import, export, clips), each with its own time limit. A step marked `zaehlt` makes the run
   fail when it fails; the others are only logged. Set with
   `--set-wochenvorbereitung schritte '<JSON list>'`, each entry with `name`, `befehl` (list; `~`
-  and `{datum}` are filled in), `timeout_s`, optional `zaehlt`.
+  and `{datum}` are filled in), `timeout_s`, optional `zaehlt` and `an`.
 - **Configuration:** registry key `wochenvorbereitung`, set with
   `--set-wochenvorbereitung KEY VALUE`. Keys: `material_root`, `timetable`, `state_dir`,
-  `cache_dir`, `env_file`, `engine`, `model`, `skip`, `extras`, `exceptions`, `slots`, `frei`, `spiele`, `muster`, `schritte`, and
+  `cache_dir`, `env_file`, `engine`, `model`, `skip`, `extras`, `exceptions`, `slots`, `vorschau`, `frei`, `spiele`, `muster`, `schritte`, `job:<phase>`, `schritt:<name>`, and
   `termin:<title>` with the value `course folder;material folder;board;lecture name`.
   `engine` must be `claude` (or pass `--engine claude`): the run refuses to start under opencode,
   which cannot be limited to the tools and MCP servers the run needs.

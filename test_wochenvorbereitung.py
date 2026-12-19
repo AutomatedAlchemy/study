@@ -478,7 +478,9 @@ def test_unattended_run_under_opencode_is_refused(env, how, dry, capsys, monkeyp
     assert m._main() == 2
     err = capsys.readouterr().err
     assert "nur unter claude" in err and "--engine claude" in err
-    assert snapshot(env) == before
+    after = snapshot(env)
+    reported = after.pop("state/jobs/woche.json", None)      # the jobs page shows the refusal; a dry run writes nothing
+    assert (reported is None) == dry and after == before
 
 
 def test_unattended_refusal_names_the_active_engine(monkeypatch):
@@ -598,7 +600,7 @@ def test_invalid_result_writes_nothing(env, monkeypatch):
     monkeypatch.setattr(m, "_select_board", lambda *a: None)
     monkeypatch.setattr(m, "_wv_run_engine", lambda *a: json.dumps({"type": "result", "result": "{\"termine\": []}"}))
     assert m._main() == 1
-    assert not (env / "state").exists()
+    assert [p.name for p in (env / "state").rglob("*.json")] == ["woche.json"]     # only the job's report
     assert (env / "kurs-k" / "todo.md").read_text() == "# todo\n"
 
 

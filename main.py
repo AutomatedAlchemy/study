@@ -199,6 +199,7 @@ if str(SCRIPT_DIR) not in sys.path:
 import courses as course_list  # noqa: E402  (sibling module, see above)
 import icon as course_icon  # noqa: E402
 import wochenvorbereitung as wv  # noqa: E402
+import nachtjobs  # noqa: E402
 import session_policy as policy  # noqa: E402
 
 
@@ -1701,6 +1702,7 @@ def _load_registry() -> dict:
             del data["medium"]
     if not data.get("_registry_unreadable"):
         _attach_courses(data)
+    data["_wv_loaded"] = copy.deepcopy(data.get(wv.REGISTRY_KEY))    # see _save_registry
     return data
 
 
@@ -1823,6 +1825,13 @@ def _save_registry(data: dict) -> None:
     error = out.pop("_courses_error", None)
     ids = dict(out.pop("_course_ids", None) or {})
     out.pop("_course_labels", None)
+    if "_wv_loaded" in out and out.pop("_wv_loaded") == out.get(wv.REGISTRY_KEY):
+        # Not changed here: keep what is on disk now. A menu that was open for hours must not
+        # switch a night job back that was switched on another host meanwhile.
+        disk = _read_json(_registry_path())
+        if wv.REGISTRY_KEY in disk:
+            out[wv.REGISTRY_KEY] = disk[wv.REGISTRY_KEY]
+    out.pop("_wv_loaded", None)
     known = {course_list.norm(w) for w in loaded}
     added = [w for w in workspaces if course_list.norm(w) not in known]
     now = {course_list.norm(w) for w in workspaces}
@@ -3624,7 +3633,7 @@ def _menu_loop(stdscr, data: dict, backend_from: "str | None" = None):
             keys = ("↑/↓ bewegen · Enter starten · p = einmaliger Auftrag (auf Kurs: nur dieser Kurs) · "
                     "s = Modus anlegen (auf ↳: überarbeiten, d = täglich zuerst) · "
                     "Leertaste auf ↳ Gärtner = Kurse markieren · m = Userspace · "
-                    "b = Backend · o/O = Modell · e = Effort · d = Standard · x = löschen · q = beenden")
+                    "b = Backend · o/O = Modell · e = Effort · n = Nachtjobs · d = Standard · x = löschen · q = beenden")
             _safe_addstr(stdscr, foot, 0, keys, C["foot"])
             # The key line wraps on a normal-width terminal; the countdown goes below all of it.
             foot += (len(keys) - 1) // max(1, stdscr.getmaxyx()[1])
@@ -3732,6 +3741,8 @@ def _menu_loop(stdscr, data: dict, backend_from: "str | None" = None):
             full = _available_models(full=True) if ENGINE != "claude" else models_list
             model = _model_selection_menu(stdscr, C, full, model)
             data["model"] = model  # persisted by the caller
+        elif ch == ord("n"):
+            hint = _jobs_page(stdscr, C, data)
         elif ch == ord("e"):
             effort = _EFFORTS[(_EFFORTS.index(effort) + 1) % len(_EFFORTS)]
             data["effort"] = effort  # persisted by the caller
@@ -3787,10 +3798,51 @@ def _menu_loop(stdscr, data: dict, backend_from: "str | None" = None):
 # the list that → opens on a row, and the mouse works. Same (action, payload) results
 # as _menu_loop; its letter keys still work here but are not shown.
 # ----------------------------------------------------------------------------
-_TUI_SETTINGS = ("backend", "medium", "model", "effort")
+_TUI_SETTINGS = ("backend", "medium", "model", "effort", "jobs")
 _TUI_SETTING_LABELS = {"backend": "Backend", "medium": "Userspace", "model": "Modell",
-                       "effort": "Effort"}
+                       "effort": "Effort", "jobs": "Nachtjobs"}
 _TUI_QUIT = "\x00tui-quit"
+
+
+def _jobs_config(data: dict) -> "tuple[wv.Config | None, str]":
+    """The Wochenvorbereitung config for the jobs page, or None and why there is none."""
+    if not data.get(wv.REGISTRY_KEY):
+        return None, "nicht eingerichtet"
+    try:
+        return wv.load_config(data), ""
+    except wv.ConfigError as exc:
+        return None, f"Konfiguration fehlerhaft: {exc}"
+
+
+def _jobs_switch(data: dict, key: str, on: bool) -> None:
+    """Write one switch of the jobs page at once, on top of what the registry holds now, and bring the
+    menu's copy up to date."""
+    fresh = _load_registry()
+    wv.set_value(fresh, key, "on" if on else "off")
+    _save_registry(fresh)
+    data[wv.REGISTRY_KEY] = fresh[wv.REGISTRY_KEY]
+    data["_wv_loaded"] = copy.deepcopy(fresh[wv.REGISTRY_KEY])
+
+
+def _jobs_page(stdscr, C, data: dict) -> str:
+    """The jobs page: the jobs with their last run, their extras and steps; Enter switches a row on or
+    off. Returns a hint for the menu when there is nothing to show."""
+    cur = 0
+    while True:
+        cfg, why = _jobs_config(data)
+        if cfg is None:
+            return f"Nachtjobs: {why}. Einrichtung: docs/modes.md, Abschnitt Wochenvorbereitung."
+        now = _wv_now()
+        rows = nachtjobs.page(cfg, now)
+        i = _tui_pick(stdscr, C, f"Nachtjobs · {nachtjobs.runner(cfg, now)} · Enter = an/aus",
+                      nachtjobs.lines(rows), cur, 1, 2)
+        if i is None:
+            return ""
+        cur = i
+        try:
+            _jobs_switch(data, rows[i][0], not rows[i][1])
+        except (wv.ConfigError, OSError) as exc:
+            return f"Nicht gespeichert: {exc}"
 
 
 def _tui_row_actions(data: dict, row: str, default) -> list:
@@ -3968,6 +4020,11 @@ def _menu_loop_tui(stdscr, data: dict):
     items = entries()
     focus = (items.index(("row", auto)) if ("row", auto) in items
              else 0 if not any(installed.values()) else len(_TUI_SETTINGS))
+    def jobs_summary() -> str:           # reads the status files: at the start and after the page, not per frame
+        cfg, why = _jobs_config(data)
+        return nachtjobs.summary(cfg, _wv_now()) if cfg else _shorten(why, 60)
+
+    jobs_value = jobs_summary()
     ypos: dict = {}          # screen row -> index in items, for the mouse
     offset = 0               # first body line on screen
 
@@ -3978,11 +4035,13 @@ def _menu_loop_tui(stdscr, data: dict):
             return _MEDIUM_LABELS[medium]
         if name == "model":
             return _model_label(model)
+        if name == "jobs":
+            return jobs_value
         return _EFFORT_LABELS[effort]
 
     def pick_setting(name: str, y: int, full: bool = False):
         """Opens the list for a setting row. Returns an action tuple or None."""
-        nonlocal medium, model, effort, hint
+        nonlocal medium, model, effort, hint, jobs_value
         if name == "backend":
             def state(b):
                 if b == ENGINE:
@@ -4020,6 +4079,9 @@ def _menu_loop_tui(stdscr, data: dict):
             if full:
                 model = data["model"] = _model_selection_menu(
                     stdscr, C, _available_models(full=True) if more else models_list, model)
+        elif name == "jobs":
+            hint = _jobs_page(stdscr, C, data)
+            jobs_value = jobs_summary()
         else:
             i = _tui_pick(stdscr, C, "Effort", list(_EFFORTS), _EFFORTS.index(effort), y, 16)
             if i is not None:
@@ -4127,7 +4189,7 @@ def _menu_loop_tui(stdscr, data: dict):
     # The old letter keys, kept as shortcuts: setting rows open their list, the rest act
     # on the highlighted row.
     letter_settings = {ord("b"): "backend", ord("m"): "medium", ord("o"): "model",
-                       ord("O"): "model", ord("M"): "model", ord("e"): "effort"}
+                       ord("O"): "model", ord("M"): "model", ord("e"): "effort", ord("n"): "jobs"}
     letter_verbs = {ord("p"): "once", ord("s"): "mode_new", ord("x"): "delete",
                     curses.KEY_DC: "delete", ord("d"): "default"}
 
@@ -4829,18 +4891,28 @@ def _wv_store_item(cfg, p, item, phase, now, states, feed) -> bool:
     return not no_games
 
 
-def _wv_run_steps(cfg: "wv.Config", now: datetime, dry_run: bool, run=subprocess.run) -> int:
+def _wv_run_steps(cfg: "wv.Config", now: datetime, dry_run: bool, run=subprocess.run,
+                  report: "list | None" = None) -> int:
     """The morning run's feedkit steps (registry `schritte`), in order, before its own planning: job.py moves the
     feedkit's slide pick on, and the plans read that pick. Output goes to this unit's journal. Returns the number
-    of failed steps that count (`zaehlt`); a failed step never stops a later one."""
+    of failed steps that count (`zaehlt`); a failed step never stops a later one. `report` gets one entry per
+    step for the jobs page. A step switched off is left out."""
     failed = 0
+    report = [] if report is None else report
     for step in cfg.schritte:
         argv = wv.step_argv(step, now.date())
+        if not step.an:
+            if dry_run:
+                print(f"Schritt {step.name}: ausgeschaltet")
+            else:
+                report.append({"name": step.name, "status": "aus"})
+            continue
         if dry_run:
             print(f"Schritt {step.name} (geplant, {step.timeout_s} s{', zählt' if step.zaehlt else ''}): {' '.join(argv)}")
             continue
         if shutil.which(argv[3]) is None and not os.access(argv[3], os.X_OK):
             _wv_log(f"schritt {step.name}: {argv[3]} fehlt, übersprungen")
+            report.append({"name": step.name, "status": "fehler", "grund": "Programm fehlt"})
             failed += step.zaehlt
             continue
         start = datetime.now()
@@ -4851,9 +4923,11 @@ def _wv_run_steps(cfg: "wv.Config", now: datetime, dry_run: bool, run=subprocess
         secs = int((datetime.now() - start).total_seconds())
         if rc == 0:
             _wv_log(f"schritt {step.name}: ok, {secs} s")
+            report.append({"name": step.name, "status": "ok", "sekunden": secs})
         else:
             why = "Zeitlimit" if rc in (124, 137) else f"Exit {rc}"
             _wv_log(f"schritt {step.name}: {why} nach {secs} s" + ("" if step.zaehlt else " (zählt nicht)"))
+            report.append({"name": step.name, "status": "fehler", "sekunden": secs, "grund": why})
             failed += step.zaehlt
     return failed
 
@@ -4938,6 +5012,20 @@ def _wv_muster_cards(cfg: "wv.Config", now: datetime, feed: str, dry_run: bool,
 
 
 def _wochenvorbereitung_main(args) -> int:
+    """One run of a phase, with its status file for the jobs page (nachtjobs.py)."""
+    report = nachtjobs.Report(args.wochenvorbereitung)
+    rc = 1
+    try:
+        rc = _wv_phase_main(args, report)
+    except Exception as exc:
+        report.grund = type(exc).__name__
+        raise
+    finally:
+        report.close(rc, _wv_now())
+    return rc
+
+
+def _wv_phase_main(args, report: "nachtjobs.Report") -> int:
     phase = args.wochenvorbereitung
     try:
         cfg = wv.load_config(_load_registry())
@@ -4947,15 +5035,27 @@ def _wochenvorbereitung_main(args) -> int:
     except (wv.ConfigError, ValueError) as exc:
         print(f"Wochenvorbereitung: {exc}", file=sys.stderr)
         return 2
+    now = _wv_now()
+    if phase in cfg.aus and not args.termin:     # a forced appointment is a start by hand
+        if args.dry_run:
+            print(f"Job {phase} ist ausgeschaltet. Der Trockenlauf zeigt, was er sonst täte.")
+        else:
+            if phase != "beginn":                # that one would log every five minutes
+                _wv_log(f"{phase}: ausgeschaltet, kein Lauf")
+            return 0
+    if not args.dry_run and not args.termin:
+        report.open(cfg.state_dir, now)
     if not args.engine and cfg.engine:
         _set_engine(cfg.engine)
     if ENGINE != "claude":
         print(f"Wochenvorbereitung: {_unattended_refusal()}", file=sys.stderr)
+        report.grund = f"Backend {ENGINE} ist für unbeaufsichtigte Läufe gesperrt"
         return 2
-    now = _wv_now()
     steps_failed = 0
     if phase == "morgen" and not args.termin:
-        steps_failed = _wv_run_steps(cfg, now, dry_run=args.dry_run)
+        if cfg.schritte:
+            report.running()
+        steps_failed = _wv_run_steps(cfg, now, dry_run=args.dry_run, report=report.schritte)
     feed = _feed_dir()
     if feed is None:
         cfg.spiele = False                       # games are feed cards: no feed, no games
@@ -5016,7 +5116,10 @@ def _wochenvorbereitung_main(args) -> int:
         link = wv.read_env_value(cfg.env_file, cfg.link_var) if board_groups else None
     except wv.ConfigError as exc:
         print(f"Wochenvorbereitung: {exc}", file=sys.stderr)
+        report.grund = "Board-Link nicht lesbar"
         return 2
+    if groups:
+        report.running()
     failed = steps_failed
     prompt = _wv_prompt()
     for note in source.notes:
@@ -5069,9 +5172,11 @@ def _wochenvorbereitung_main(args) -> int:
             _wv_log(f"{phase} {board}: keine Spiele für {', '.join(empty)}")
             failed += 1
         _wv_log(f"{phase} {board}: {len(group)} Termin(e) geschrieben")
+        report.items(result["termine"])
     for p in plans:                              # no model run: record the outcome
         if p.run or p.entry is None:
             continue
+        report.grund = p.result_line or report.grund
         st = states.get(p.appt.id) or wv.new_state(p.appt, p.entry)
         if p.close_phase and phase not in (st.get("phasen") or []):
             st = wv.mark_phase(st, phase, p.result_line)
@@ -5086,7 +5191,9 @@ def _wochenvorbereitung_main(args) -> int:
     if phase == "woche" and not failed:
         _wv_publish_week(cfg, year, week, appts, states, now, feed)
     _wv_log(f"{phase}: {len(groups)} Lauf/Läufe, {failed} gescheitert")
+    report.gescheitert = failed
     if failed:
+        report.grund = f"{failed} gescheitert, siehe Log"
         why = wv.notify_failure(cfg, f"Wochenvorbereitung {phase}: {failed} Lauf/Läufe gescheitert. "
                                      "Siehe das Log auf dem Rechner des Timers.")
         if why:
@@ -5185,7 +5292,10 @@ def _main() -> int:
                         dest="set_wochenvorbereitung", default=None,
                         help="set a wochenvorbereitung registry value (material_root, timetable, "
                              "state_dir, env_file, engine, model, skip, extras, exceptions, "
-                             "termin:<Titel>); VALUE `none` removes it")
+                             "termin:<Titel>, job:<phase>, schritt:<name>); VALUE `none` removes it")
+    parser.add_argument("--jobs", action="store_true",
+                        help="print the night jobs with their switches and last runs (the menu's Nachtjobs "
+                             "page); switch one with --set-wochenvorbereitung job:<phase> on|off")
     parser.add_argument("--mode-done", metavar="NAME", dest="mode_done", default=None,
                         help="report a saved daily mode as done for today; the menu then "
                              "starts the normal default again until tomorrow. Run by the "
@@ -5223,6 +5333,14 @@ def _main() -> int:
             print(f"Fehler: {exc}", file=sys.stderr)
             return 1
         _save_registry(data)
+        return 0
+    if args.jobs:
+        cfg, why = _jobs_config(_load_registry())
+        if cfg is None:
+            print(f"Nachtjobs: {why}", file=sys.stderr)
+            return 1
+        print(f"Nachtjobs · {nachtjobs.runner(cfg, _wv_now())}")
+        print("\n".join(nachtjobs.lines(nachtjobs.page(cfg, _wv_now()))))
         return 0
     if args.wochenvorbereitung:
         return _wochenvorbereitung_main(args)

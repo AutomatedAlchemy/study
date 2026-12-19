@@ -362,6 +362,14 @@ so a moving pointer does not cancel the autostart countdown. `Esc` closes a list
 never the menu; `q` or the Beenden row quit. The countdown, the confirm dialogs and the
 focus on the due mode are the same as in `_menu_loop`.
 
+**Nachtjobs page (`_jobs_page`, both layouts, key `n`):** the menu writes only switches
+(registry section `wochenvorbereitung`), the host that runs the jobs writes only
+`<state_dir>/jobs/<phase>.json` (`nachtjobs.Report`). Keep it that way: both files are synced
+and a second writer would cause conflict files. A switch is saved at once on a fresh load
+(`_jobs_switch`), and `_save_registry` keeps the section on disk when the caller did not change
+it (`_wv_loaded`), so a menu left open does not undo a switch set on another host. A missing
+switch means on. The commands in `schritte` are not editable in the menu (owner, 2026-12-20).
+
 ## Gärtner: maintenance by chat, plan before change
 
 The `↳ Gärtner` row (and `--gaertner [PFAD…]`) routes to `_launch_gaertner`: one
@@ -677,8 +685,10 @@ build may still carry a model this one does not know, and that value falls back 
 | `board_wait.py` | waits on the board's own wait URL for opencode and agy sessions; stdlib |
 | `opencode_shell_guard.sh` | read by bash (BASH_ENV) before each shell command of an opencode session: freezes PATH, CDPATH and the variables that load code |
 | `wochenvorbereitung.py` | Wochenvorbereitung logic (config, timetable, state, phases, prompt, result schema, cards, tool lists); pure, stdlib |
+| `nachtjobs.py` | the jobs page: status file per phase, its texts and rows; pure, stdlib |
 | `templates/systemd/*` | timer and service templates for the four phases; not installed by the launcher |
 | `test_wochenvorbereitung.py` | offline tests for that mode |
+| `test_nachtjobs.py` | offline tests for the switches, the status files and the jobs page |
 | `test_studyclaude.py` | offline tests — behaviour only, no network, no launch |
 | `requirements.txt` | empty by design; stdlib only |
 
@@ -689,7 +699,7 @@ without a person. Invariants:
 
 - **The model never writes files.** It gets Read, Glob, Grep and named board tools and returns one
   JSON. The script validates it (`validate_result`) and writes state, cards and the `todo.md` line.
-  An invalid result writes nothing. The model's `thema`, `bild` and `tab_id` pass `model_text` on
+  An invalid result writes nothing except the job's status file (`<state_dir>/jobs/`, § Menu). The model's `thema`, `bild` and `tab_id` pass `model_text` on
   the way into `todo.md` (one line, at most 200 characters, no control characters, backticks,
   brackets, URLs or bookkeeping keys) and the line carries `MODEL_MARK`, because later sessions
   with more tools read that file.
@@ -805,7 +815,8 @@ without a person. Invariants:
   the plans read that pick. Log lines `schritt <name>: ...`. Only a step with `zaehlt` (job.py) adds to `failed`; a
   missing program is skipped. Not with `--termin`; `--dry-run` prints the command lines. The morgen unit has
   `TimeoutStartSec=14400` for them.
-- Not built yet: the evening job reading `woche-<KW>.json`, timer installation, PDF text cache.
+- Not built yet: the evening job reading `woche-<KW>.json`, PDF text cache, and a schedule of its own (times set in the
+  menu, one cron line instead of the timers; decided 2026-12-20).
 
 ## Gotchas
 

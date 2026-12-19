@@ -228,14 +228,14 @@ launcher's config; log in through `/mcps`.
 The examples say `openstudy`; add `--engine claude` (or `opencode`, `gemini`) to run one for a backend other than the saved one.
 
 A bare `openstudy` opens a menu in the terminal: exam banner on top, then the settings
-(Backend, Userspace, Modell, Effort), then the Begleiter, the Quickie, the own modes (the
+(Backend, Userspace, Modell, Effort, and Nachtjobs: the unattended jobs with their last run, each with a switch), then the Begleiter, the Quickie, the own modes (the
 Gärtner and the ones you saved) and your courses with a progress note each. `↑`/`↓` move,
 `Enter` on a setting opens a list to pick from, `Enter` on a row starts it, and `→` opens
 the row's other actions (a one-off task, a new mode for this course, the Gärtner for this
 course, set as default, remove the course and on request move its folder into `_archiv/`
 beside it). The mouse works too: a click selects a row, a second click opens it, the wheel
 scrolls. `Esc` closes a list, `q` quits. Untouched for ten seconds it autostarts your
-default. The letter keys of the old menu (`b` `m` `o` `e` `p` `s` `x` `d`) still reach
+default. The letter keys of the old menu (`b` `m` `o` `e` `n` `p` `s` `x` `d`) still reach
 the same setting or action, now through its list; `STUDY_MENU=classic` opens the old menu
 itself.
 
@@ -257,7 +257,7 @@ plain-text rule into `data/wochenplan.md` ([docs/modes.md § Wochenplan](docs/mo
 Other flags: `--list` (`*` marks the default), `--set-default`, `--new-mode`, `--save-mode` (with `--replaces`),
 `--mode-done`, `--set-medium`,
 `--set-model`, `--set-effort`, `--add` (guided onboarding), `--register`,
-`--unregister`, `--print-prompt`, `--dry-run`, `--install [ws]`, `--remove [ws]`.
+`--unregister`, `--jobs` (the night jobs and their last runs), `--print-prompt`, `--dry-run`, `--install [ws]`, `--remove [ws]`.
 
 **Starting on login:** no flag. Tick **Auto-Start** in the
 `cli-tools-kit` installer (pre-ticked for `openstudy` via `default_autostart`); it symlinks the

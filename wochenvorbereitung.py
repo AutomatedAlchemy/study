@@ -73,6 +73,7 @@ class Config:
     spiele: bool = False              # morning run writes game and quiz cards for the feed
     muster: bool = False              # morning run writes cards on new Belege of each course's fehlermuster.md
     schritte: list = field(default_factory=list)   # morning run: feedkit steps before its own work (Step)
+    aus: frozenset = frozenset()      # phases switched off (registry `jobs`)
 
     def entry_for(self, title: str) -> "Entry | None":
         return self.entries.get(title.casefold())
@@ -90,11 +91,13 @@ class Config:
 class Step:
     """One feedkit step of the morning run (owner, 2026-11-26: the study morning job owns the order; the code stays
     in the feedkit). `befehl` is the command; "~" expands and "{datum}" becomes today's date (YYYY-MM-DD). A step
-    that fails, times out or is missing is logged; it counts as a failed run only with `zaehlt`."""
+    that fails, times out or is missing is logged; it counts as a failed run only with `zaehlt`. `an` is off for a
+    step switched off in the menu (registry field `an`)."""
     name: str
     befehl: list
     timeout_s: int
     zaehlt: bool = False
+    an: bool = True
 
 
 STEP_KILL_GRACE_S = 60            # `timeout --kill-after`: SIGTERM first, so a step can end its model call
@@ -115,8 +118,19 @@ def parse_steps(raw) -> list:
             raise ConfigError(f"`schritte[{i}]`: name und befehl (Liste von Strings) nötig.")
         if isinstance(t, bool) or not isinstance(t, int) or t <= 0:
             raise ConfigError(f"`schritte[{i}]`: timeout_s muss eine ganze Zahl über 0 sein.")
-        out.append(Step(name, list(cmd), t, st.get("zaehlt") not in (None, "") and _flag(st["zaehlt"])))
+        out.append(Step(name, list(cmd), t, st.get("zaehlt") not in (None, "") and _flag(st["zaehlt"]),
+                        _flag(st.get("an", True))))
     return out
+
+
+def phases_off(raw) -> frozenset:
+    """The phases switched off in the registry object `jobs` ({"abend": {"an": "off"}}); a phase without an
+    entry is on. Raises ConfigError, so a broken switch stops the run instead of starting a job meant to be off."""
+    if raw in (None, ""):
+        return frozenset()
+    if not isinstance(raw, dict) or not all(isinstance(v, dict) for v in raw.values()):
+        raise ConfigError("`jobs` muss ein Objekt je Phase haben.")
+    return frozenset(p for p, v in raw.items() if not _flag(v.get("an", True)))
 
 
 def step_argv(step: Step, today: date) -> list:
@@ -197,6 +211,7 @@ def load_config(registry: dict) -> Config:
         slots=list(slots_raw), vorschau=_flag(raw.get("vorschau", True)),
         frei=_flag(raw.get("frei", False)), spiele=_flag(raw.get("spiele", False)),
         muster=_flag(raw.get("muster", False)), schritte=parse_steps(raw.get("schritte")),
+        aus=phases_off(raw.get("jobs")),
         feedkit=Path(ex(raw["feedkit"])) if raw.get("feedkit") else None, cache_dir=Path(ex(cache)))
 
 
@@ -209,9 +224,24 @@ def set_value(registry: dict, key: str, value: str, path_fn=lambda p: p) -> str:
     """Setter behind --set-wochenvorbereitung KEY VALUE; changes `registry` in place.
 
     Keys: the scalar keys above (`vorschau`, `frei`, `spiele`, `muster`: on/off); `skip` (comma list); `extras` /
-    `exceptions` / `slots` / `schritte` (JSON list); `termin:<Titel>` with VALUE `course;material;board;feed[;feedkit-key]`; `none` as VALUE
+    `exceptions` / `slots` / `schritte` (JSON list); `job:<Phase>` and `schritt:<Name>` (on/off); `termin:<Titel>` with VALUE `course;material;board;feed[;feedkit-key]`; `none` as VALUE
     removes the key. Returns a one-line confirmation. Raises ConfigError."""
     section = registry.setdefault(REGISTRY_KEY, {})
+    kind, _, name = key.partition(":")
+    if kind in ("job", "schritt"):
+        on = _flag(value)
+        if kind == "job":
+            if name not in PHASES:
+                raise ConfigError(f"Unbekannter Job „{name}“. Erlaubt: {', '.join(PHASES)}")
+            phases_off(section.get("jobs"))
+            section["jobs"] = {**(section.get("jobs") or {}), name: {**(section.get("jobs") or {}).get(name, {}), "an": on}}
+        else:
+            steps = [s for s in section.get("schritte") or [] if isinstance(s, dict) and s.get("name") == name]
+            if not steps:
+                raise ConfigError(f"Kein Schritt „{name}“ in `schritte`.")
+            for step in steps:
+                step["an"] = on
+        return f"{key} {'an' if on else 'aus'}"
     if key.startswith("termin:"):
         title = key.split(":", 1)[1].strip()
         if not title:
@@ -247,7 +277,8 @@ def set_value(registry: dict, key: str, value: str, path_fn=lambda p: p) -> str:
         section[key] = parsed
     else:
         raise ConfigError(f"Unbekannter Schlüssel „{key}“. Erlaubt: "
-                          + ", ".join(_SCALAR_KEYS + ("skip", "extras", "exceptions", "slots", "schritte", "termin:<Titel>")))
+                          + ", ".join(_SCALAR_KEYS + ("skip", "extras", "exceptions", "slots", "schritte", "job:<Phase>",
+                                                     "schritt:<Name>", "termin:<Titel>")))
     return f"{key} gesetzt"
 
 

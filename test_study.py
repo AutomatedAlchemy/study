@@ -2030,7 +2030,7 @@ def test_tui_menu_gives_the_same_results_without_letter_keys(tmp_path, monkeypat
     assert keys(right, down, down, down, enter, down, down, enter) == ("gaertner", [a])
     assert keys(right, down, down, enter) == ("mode_new", (a, None))
     # the setting rows above the list open a list to pick from
-    to_backend = [up] * 8          # Begleiter, Quickie, Eigener Modus, Gärtner, then four settings
+    to_backend = [up] * 9          # Begleiter, Quickie, Eigener Modus, Gärtner, then five settings
     assert keys(*to_backend, enter, up, enter) == ("engine", "opencode")
     assert keys(*to_backend, enter, down, enter) == ("quit", None)   # agy is missing: a hint
     assert keys(*to_backend, down, enter, down, enter) == ("quit", None)
@@ -2052,7 +2052,7 @@ def test_tui_menu_gives_the_same_results_without_letter_keys(tmp_path, monkeypat
     assert menu["gaertner_effort"] is None
     assert keys(up, ord("d")) == ("quit", None) and menu["default"] == a      # never the default
     assert keys(down, down, down, enter) == ("quit", None)
-    # the mouse: rows 9-15 are Begleiter, Quickie, Eigener Modus, Gärtner, a, b, add; 3-6 the settings
+    # the mouse: rows 10-16 are Begleiter, Quickie, Eigener Modus, Gärtner, a, b, add; 3-7 the settings
     events = []
     monkeypatch.setattr(curses, "getmouse", lambda: events.pop(0))
     click = lambda y: (0, 4, y, 0, curses.BUTTON1_PRESSED)
@@ -2060,9 +2060,9 @@ def test_tui_menu_gives_the_same_results_without_letter_keys(tmp_path, monkeypat
     if getattr(curses, "BUTTON5_PRESSED", 0):
         events[:] = [wheel_down]
         assert keys(curses.KEY_MOUSE, enter) == ("launch", b)
-    events[:] = [click(14), click(14)]                   # first click moves, the second opens
+    events[:] = [click(15), click(15)]                   # first click moves, the second opens
     assert keys(curses.KEY_MOUSE, curses.KEY_MOUSE) == ("launch", b)
-    events[:] = [click(3), click(3), (0, 90, 40, 0, curses.BUTTON1_PRESSED), click(9), click(9)]
+    events[:] = [click(3), click(3), (0, 90, 40, 0, curses.BUTTON1_PRESSED), click(10), click(10)]
     assert keys(*[curses.KEY_MOUSE] * 5) == ("begleiter", None)    # a click outside closes the list
     assert [v for _, v in m._tui_row_actions(menu, a, a)] == [
         "start", "once", "mode_new", "gaertner", "ultracode", "delete"]
