@@ -330,8 +330,7 @@ _ANTHROPIC_MODEL_LABELS = {
     "sonnet": "Sonnet",
     "haiku": "Haiku",
     "fable": "Fable",
-    "gemini": "Gemini 4 Hydrogen",
-    "neon": "Gemini 4 Neon",
+    "gemini": "Gemini Helium",
     "carbon": "Gemini 4 Carbon",
 }
 # What a fresh registry launches with. Opus at medium is the deliberate default
@@ -350,8 +349,7 @@ _START_ULTRACODE = False
 
 # opencode model ids per menu alias. The registry keeps the short alias.
 _OPENCODE_MODEL_IDS = {
-    "gemini": "google/gemini-4-hydrogen",
-    "neon": "google/gemini-4-neon",
+    "gemini": "google/gemini-helium",
     "carbon": "google/gemini-4-carbon",
     "haiku": "anthropic/claude-haiku-5-5",
     "sonnet": "anthropic/claude-sonnet-5-5",
@@ -359,7 +357,9 @@ _OPENCODE_MODEL_IDS = {
 }
 # Offered in every openstudy menu whether or not opencode lists them. The Gemini
 # ones cap `max` effort at `xhigh`.
-_GEMINI_ALIASES = ("gemini", "neon", "carbon")
+_GEMINI_ALIASES = ("gemini", "carbon")
+# Aliases a registry may still hold, and what they mean now.
+_OLD_ALIASES = {"neon": "gemini"}
 # What a fresh registry picks under opencode; after that the last pick sticks.
 OPENCODE_DEFAULT_MODEL = "gemini"
 # opencode's own pick: the launch sets no model, so the one in the user's opencode
@@ -371,8 +371,7 @@ _OPENCODE_ID = re.compile(r"^[\w.-]+/\S+$")
 # agy (Antigravity CLI) model ids per menu alias. `standard` omits --model and
 # --effort so the user's own ~/.gemini/antigravity-cli/settings.json applies.
 _AGY_MODEL_IDS = {
-    "gemini": "gemini-4-hydrogen",
-    "neon": "gemini-4-neon",
+    "gemini": "gemini-helium",
     "carbon": "gemini-4-carbon",
 }
 AGY_DEFAULT_MODEL = "gemini"
@@ -390,7 +389,7 @@ def _default_model() -> str:
 
 def _known_model(model: str) -> bool:
     """claude takes the Anthropic aliases; opencode takes its own aliases,
-    `standard` and any `provider/model` id; gemini (agy) takes the Gemini 4
+    `standard` and any `provider/model` id; gemini (agy) takes the Gemini
     aliases, `standard` and any model id with `-` or `/`."""
     if ENGINE == "claude":
         return model in _ANTHROPIC_MODELS
@@ -416,7 +415,7 @@ def _available_models(full: bool = False) -> list[str]:
     claude: the Anthropic aliases. opencode: its aliases (always, listed by opencode
     or not), `standard`, the models added with `--add-model`, and the free models
     (`*-free`) from `opencode models`; ``full`` lists every model it reaches.
-    gemini (agy): the Gemini 4 aliases (`gemini`, `neon`, `carbon`), `standard`,
+    gemini (agy): the Gemini aliases (`gemini`, `carbon`), `standard`,
     and models added with `--add-model`.
     The current pick is always included.
     """
@@ -926,6 +925,12 @@ def _opening_args(message: str) -> list[str]:
     return ["--prompt", message]
 
 
+def _stored_model(data: dict) -> str:
+    """The model a registry names, with an old alias translated."""
+    raw = str(data.get("model") or "").strip()
+    return _OLD_ALIASES.get(raw, raw)
+
+
 def _current_model() -> str:
     """The picked model from the registry, else the default.
 
@@ -933,7 +938,7 @@ def _current_model() -> str:
     does not know. Such a value falls back to the default instead of being
     passed on to a launch that would reject it.
     """
-    raw = str(_load_registry().get("model") or "").strip()
+    raw = _stored_model(_load_registry())
     return raw if _known_model(raw) else _default_model()
 
 
@@ -3532,7 +3537,7 @@ def _menu_loop(stdscr, data: dict, backend_from: "str | None" = None):
     medium = str(data.get("medium") or "xournalpp")
     if medium not in _MEDIA:
         medium = "xournalpp"
-    model = str(data.get("model") or "").strip()
+    model = _stored_model(data)
     if not _known_model(model):    # as _current_model(): an old registry may name a model this build does not know
         model = _default_model()
     effort = str(data.get("effort") or DEFAULT_EFFORT).lower()
@@ -3947,7 +3952,7 @@ def _menu_loop_tui(stdscr, data: dict):
     medium = str(data.get("medium") or "xournalpp")
     if medium not in _MEDIA:
         medium = "xournalpp"
-    model = str(data.get("model") or "").strip()
+    model = _stored_model(data)
     if not _known_model(model):
         model = _default_model()
     effort = str(data.get("effort") or DEFAULT_EFFORT).lower()
@@ -5140,8 +5145,8 @@ def _main() -> int:
                              "also toggled in the menu with `m`")
     parser.add_argument("--set-model", metavar="MODEL", dest="set_model", default=None,
                         help="set the model the sessions launch with, for the active backend: opus, sonnet, "
-                             "haiku, fable (Claude Code) / gemini, neon, carbon, haiku, sonnet, opus "
-                             "(opencode) / gemini, neon, carbon (agy); with opencode and agy also "
+                             "haiku, fable (Claude Code) / gemini, carbon, haiku, sonnet, opus "
+                             "(opencode) / gemini, carbon (agy); with opencode and agy also "
                              "`standard`, any provider/model id (opencode) or a model id from "
                              "`agy models` (agy); also switched in the menu with `o` / `O`")
     parser.add_argument("--add-model", metavar="MODEL", dest="add_model", default=None,

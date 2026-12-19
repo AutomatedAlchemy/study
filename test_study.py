@@ -243,7 +243,7 @@ def test_model_picker_and_registry_tolerance():
     # a model this build does not know (an old registry) falls back, never crashes
     m._set_model("deepseek-ai/DeepSeek-V4-Flash-0731")
     assert m._current_model() == m.DEFAULT_MODEL
-    assert m._OPENCODE_MODEL_IDS.keys() == {"opus", "sonnet", "haiku", "gemini", "neon", "carbon"}
+    assert m._OPENCODE_MODEL_IDS.keys() == {"opus", "sonnet", "haiku", "gemini", "carbon"}
 
 
 def test_quickie_streak_arithmetic():
@@ -910,7 +910,7 @@ def test_opencode_launch_argv(tmp_path, monkeypatch):
     assert "-m" not in argv
     assert "--prompt" in argv
     cfg = json.loads(argv[1].split("=", 1)[1])
-    assert cfg["model"]["model"] == "gemini-4-hydrogen"      # fresh: Gemini 4 Hydrogen
+    assert cfg["model"]["model"] == "gemini-helium"      # fresh: Gemini Helium
     assert len(cfg["instructions"]) == 1 and Path(cfg["instructions"][0]).is_file()
 
 
@@ -924,9 +924,9 @@ def test_opencode_takes_an_alias_or_any_provider_model_id(tmp_path, monkeypatch)
     m._set_model("opus")
     assert _oc_model(ws) == {"providerID": "anthropic", "model": "claude-opus-5-5", "variant": "medium"}
     m._set_model("gemini")
-    assert _oc_model(ws) == {"providerID": "google", "model": "gemini-4-hydrogen", "variant": "medium"}
+    assert _oc_model(ws) == {"providerID": "google", "model": "gemini-helium", "variant": "medium"}
     m._set_effort("max")
-    assert _oc_model(ws) == {"providerID": "google", "model": "gemini-4-hydrogen", "variant": "xhigh"}
+    assert _oc_model(ws) == {"providerID": "google", "model": "gemini-helium", "variant": "xhigh"}
     m._set_effort("medium")
     m._set_model("fable")                                     # fable is not offered under opencode
     assert m._current_model() == m.OPENCODE_STANDARD
@@ -943,21 +943,20 @@ def test_opencode_takes_an_alias_or_any_provider_model_id(tmp_path, monkeypatch)
 def test_opencode_model_lists(monkeypatch):
     monkeypatch.setattr(m, "ENGINE", "opencode")
     monkeypatch.setattr(m, "_opencode_models", lambda: [
-        "anthropic/claude-opus-5-5", "google/gemini-4-hydrogen",
+        "anthropic/claude-opus-5-5", "google/gemini-helium",
         "openai/gpt-5", "opencode/a-free", "opencode/big"])
-    aliases = ["gemini", "neon", "carbon", "haiku", "sonnet", "opus"]
+    aliases = ["gemini", "carbon", "haiku", "sonnet", "opus"]
     assert m._available_models() == [*aliases, "standard", "opencode/a-free"]
     full = m._available_models(full=True)
-    assert full[:7] == [*aliases, "standard"]
+    assert full[:6] == [*aliases, "standard"]
     assert "fable" not in full
     assert {"openai/gpt-5", "opencode/big"} <= set(full)
-    assert "anthropic/claude-opus-5-5" not in full and "google/gemini-4-hydrogen" not in full
+    assert "anthropic/claude-opus-5-5" not in full and "google/gemini-helium" not in full
     assert m._model_label("standard") == "opencode-Standard"
-    assert m._model_label("gemini") == "Gemini 4 Hydrogen"
-    assert m._model_label("neon") == "Gemini 4 Neon" and m._model_label("carbon") == "Gemini 4 Carbon"
+    assert m._model_label("gemini") == "Gemini Helium" and m._model_label("carbon") == "Gemini 4 Carbon"
     # the aliases are offered even when opencode lists none of them
     monkeypatch.setattr(m, "_opencode_models", lambda: [])
-    assert m._available_models()[:6] == aliases
+    assert m._available_models()[:5] == aliases
     monkeypatch.setattr(m, "ENGINE", "claude")
     assert m._available_models() == list(m._ANTHROPIC_MODELS)
     assert "fable" in m._available_models() and "gemini" not in m._available_models()
@@ -1273,7 +1272,7 @@ def test_gemini_launch_argv(tmp_path, monkeypatch):
     assert argv[0] == "agy"
     assert "-p" not in argv and "--print" not in argv      # interactive session
     assert json.loads(argv[argv.index("--settings") + 1]) == {"agentMode": "auto"}
-    assert argv[argv.index("--model") + 1] == "gemini-4-hydrogen"   # fresh registry
+    assert argv[argv.index("--model") + 1] == "gemini-helium"   # fresh registry
     assert argv[argv.index("--effort") + 1] == "medium"
     sess = Path(argv[argv.index("--add-dir") + 1])
     plugin = sess / ".agents" / "plugins" / "study"
@@ -1445,9 +1444,10 @@ def test_gemini_models_and_effort(tmp_path, monkeypatch):
     ws, _ = _agy_argv(tmp_path, monkeypatch)
     def argv():
         return m._backend_launch("p", ws)
-    m._set_model("neon"); m._set_effort("max")
+    m._set_model("neon"); m._set_effort("max")               # an old registry: neon is Helium now
+    assert m._current_model() == "gemini"
     a = argv()
-    assert a[a.index("--model") + 1] == "gemini-4-neon" and a[a.index("--effort") + 1] == "xhigh"
+    assert a[a.index("--model") + 1] == "gemini-helium" and a[a.index("--effort") + 1] == "xhigh"
     m._set_effort("low")
     assert argv()[argv().index("--effort") + 1] == "low"
     m._set_model("standard")                                 # agy's own settings decide
@@ -1467,13 +1467,13 @@ def test_gemini_opening_message_uses_dash_i(monkeypatch):
 
 def test_gemini_model_list_and_add_model(tmp_path, monkeypatch):
     monkeypatch.setattr(m, "ENGINE", "gemini")
-    assert m._available_models() == ["gemini", "neon", "carbon", "standard"]
+    assert m._available_models() == ["gemini", "carbon", "standard"]
     assert m._model_label("standard") == "agy-Standard"
-    assert m._add_model("gemini-4-neon-high") == "gemini-4-neon-high"
-    assert m._available_models()[-1] == "gemini-4-neon-high"
-    assert m._current_model() == "gemini-4-neon-high"
-    assert m._add_model("gemini-4-neon") == "gemini-4-neon"  # a built-in id is not listed twice
-    assert m._extra_models() == ["gemini-4-neon-high"]
+    assert m._add_model("gemini-helium-high") == "gemini-helium-high"
+    assert m._available_models()[-1] == "gemini-helium-high"
+    assert m._current_model() == "gemini-helium-high"
+    assert m._add_model("gemini-helium") == "gemini-helium"  # a built-in id is not listed twice
+    assert m._extra_models() == ["gemini-helium-high"]
     with pytest.raises(ValueError):
         m._add_model("nodashes")
     with pytest.raises(ValueError):

@@ -73,8 +73,8 @@ decides) and any `provider/model` id. Only a registry created fresh gets `gemini
 (`OPENCODE_DEFAULT_MODEL`, written by `_migrate_legacy`); the last pick then sticks. An
 existing registry with no stored `model`, or one this build does not know (`fable`),
 falls back to `standard` (`_default_model`). `_available_models` always
-lists the aliases (`_OPENCODE_MODEL_IDS`: `gemini`/`neon`/`carbon` = Gemini 4
-Hydrogen/Neon/Carbon, `haiku`, `sonnet`, `opus`; no `fable`), whether or not opencode
+lists the aliases (`_OPENCODE_MODEL_IDS`: `gemini` = Gemini Helium,
+`carbon` = Gemini 4 Carbon, `haiku`, `sonnet`, `opus`; no `fable`), whether or not opencode
 lists them, then `standard`, the ids added with `--add-model` (`extra_models`, per
 engine), and the `*-free` ids from `opencode models`; `full=True` (the `O` menu) adds
 every id. Effort goes into the config as `variant` only for the aliases, whose
