@@ -55,7 +55,8 @@ One program (`main.py`) with the same Lern-Loop, menu and courses for all backen
 courses, the default course, the exam file and the Quickie streak are shared; model,
 effort and working medium are kept per backend. openstudy used to be its own repo
 (archived since the merge on 2026-10-31); studyclaude was formerly **lernclaude**
-(renamed 2026-10-18). The commands `studyclaude` and `studygemini` are gone; the first
+(renamed 2026-10-18). Since 2026-12 this repo is named like its command,
+`openstudy` (it was `study`); GitHub forwards the old URLs. The commands `studyclaude` and `studygemini` are gone; the first
 menu start after the update removes their desktop files and aliases and rewrites
 `openstudy`'s, using the installer's own API.
 
@@ -73,8 +74,8 @@ menu start after the update removes their desktop files and aliases and rewrites
 ## Install
 
 ```bash
-git clone https://github.com/AutomatedAlchemy/studyclaude.git
-cd studyclaude
+git clone https://github.com/AutomatedAlchemy/openstudy.git
+cd openstudy
 python3 main.py           # menu (openstudy); first entry is "neuen Kurs anlegen"
 python3 main.py --install # desktop icon (autostart can be ticked in the installer) + the `openstudy` alias
 python3 main.py --engine claude   # one start with Claude Code, not saved

@@ -1,4 +1,9 @@
-# study (openstudy) — maintainer notes
+# openstudy — maintainer notes
+
+The GitHub repo is `AutomatedAlchemy/openstudy`, named like the command; it was
+`study` until 2026-12. A test runs cli-tools-kit's `assert_repo_named_after_tool`,
+so a clone whose `origin` still says `study` fails until
+`git remote set-url origin https://github.com/AutomatedAlchemy/openstudy.git`.
 
 Merged on 2026-10-31 from two repos: studyclaude (this one, with the history) and openstudy
 (its opencode fork, created the same day by `git archive` at studyclaude 74b699b, then

@@ -993,6 +993,16 @@ def test_advertise_keeps_the_kit_protocol(monkeypatch):
     testing.assert_advertises(str(Path(m.__file__).resolve()))
 
 
+def test_the_repo_is_named_after_the_command(monkeypatch):
+    # Fails on a clone whose origin still says study:
+    # git remote set-url origin https://github.com/AutomatedAlchemy/openstudy.git
+    testing = pytest.importorskip("cli_tools_kit.testing")
+    if not hasattr(testing, "assert_repo_named_after_tool"):
+        pytest.skip("needs cli-tools-kit 1.10")
+    monkeypatch.setattr(m.subprocess, "Popen", _REAL_POPEN)
+    testing.assert_repo_named_after_tool(str(Path(m.__file__).resolve()))
+
+
 def test_engine_flag_selects_the_engine(tmp_path, monkeypatch, capsys):
     a = _courses(tmp_path, "a")[0]
     m._register_workspace(a)
