@@ -876,6 +876,47 @@ def _select_board(bearer: str, board: str) -> None:
         raise RuntimeError("select_board did not confirm the board")
 
 
+def _board_call(bearer: str, tool: str, arguments: dict) -> str:
+    """One MCP tools/call of the script itself; the text of the answer. Raises FigureError
+    on an error answer, which arrives with HTTP 200. Tests mock this."""
+    import urllib.request
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}
+    req = urllib.request.Request(
+        _board_mcp_url(), data=json.dumps(body).encode(),
+        headers={"content-type": "application/json", "accept": "application/json",
+                 "authorization": f"Bearer {bearer}", "user-agent": "study-wochenvorbereitung/1"})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        out = json.load(resp)
+    result = out.get("result")
+    if not isinstance(result, dict) or result.get("isError"):
+        raise wv.FigureError(f"{tool} abgelehnt")        # never the answer: it may hold an upload URL
+    return "\n".join(c.get("text", "") for c in result.get("content") or [])
+
+
+def _board_json(bearer: str, tool: str, arguments: dict) -> dict:
+    """The JSON object a board tool answers with; text the server adds around it is ignored."""
+    text = _board_call(bearer, tool, arguments)
+    data, _ = json.JSONDecoder().raw_decode(text[max(0, text.find("{")):])
+    return data
+
+
+def _put_asset(put_url: str, png: Path) -> str:
+    """Send a file to a one-shot upload URL of the board; the asset's URL. Both URLs
+    must be the board's own. The upload URL is a credential: never log it."""
+    import urllib.parse
+    import urllib.request
+    origin = _board_mcp_url().rsplit("/mcp", 1)[0]
+    if not str(put_url).startswith(origin + "/"):
+        raise wv.FigureError("Upload-Adresse gehört nicht zum Board")
+    req = urllib.request.Request(put_url, data=png.read_bytes(), method="PUT", headers={
+        "content-type": "image/png", "accept": "application/json", "user-agent": "study-wochenvorbereitung/1"})
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        url = urllib.parse.urljoin(origin + "/", str(json.load(resp).get("url") or ""))
+    if not url.startswith(origin + "/") or url == origin + "/":
+        raise wv.FigureError("Bildadresse gehört nicht zum Board")
+    return url
+
+
 def _opening_args(message: str) -> list[str]:
     """The first user message: positional for claude, `--prompt` for opencode, `-i` for gemini."""
     if ENGINE == "claude":
@@ -4691,6 +4732,56 @@ def _wv_store_games(p, item, st: dict, phase: str, now: datetime, feed: "str | N
     return dict(st, spiele=done)
 
 
+def _wv_tab_free(bearer: str, board: str, tab: str) -> bool:
+    """Is `tab` on `board`, with no work of the user waiting in it? (list_tabs consumes nothing.)"""
+    rows = _board_json(bearer, "list_tabs", {"board": board}).get("tabs") or []
+    row = next((r for r in rows if isinstance(r, dict) and r.get("id") == tab), None)
+    return row is not None and not any(row.get(k) for k in wv.TAB_WAITING)
+
+
+def _wv_insert_figures(cfg: "wv.Config", p, item: dict, link: str, phase: str, now: datetime) -> bool:
+    """Cut the original figures the model named out of the PDFs and put them in place of
+    their marker blocks. Changes `item["bild"]` when all of them are in. A failure is a
+    log line: the marker stays, and the next session with the tab replaces it. False
+    when the board did not answer, so the caller does not wait for it again."""
+    import tempfile
+    where = f"{phase} {p.appt.id}: Abbildung"
+    figures, problems, done, reached = [], [], 0, True
+    try:
+        old = ((p.state or {}).get("bloecke") or {}).values() if p.in_place else ()
+        figures, problems = wv.valid_figures(item.get("abbildungen"), wv.figure_id(now), old)
+        for problem in problems:
+            _wv_log(f"{where} verworfen ({problem})"[:300])
+        if not figures:
+            return True
+        folders = wv.figure_folders(cfg, p)
+        bearer = _fetch_bearer(link)                 # a long model run may have outlived the first one
+        _select_board(bearer, p.entry.board)
+        if not _wv_tab_free(bearer, p.entry.board, item["tab_id"]):
+            _wv_log(f"{where} nicht eingesetzt (Tab fehlt oder Eingaben warten)")
+            return True
+        with tempfile.TemporaryDirectory(prefix="study-fig-") as tmp:      # mode 700
+            for n, fig in enumerate(figures, 1):
+                try:
+                    pdf, rel = wv.figure_pdf(folders, fig["datei"])
+                    png = wv.render_figure(pdf, fig["seite"], fig["box"], Path(tmp) / f"abbildung-{n}.png")
+                    handle = _board_json(bearer, "request_upload", {"name": png.name})
+                    url = _put_asset(handle["put_url"], png)
+                    said = _board_call(bearer, "update_block", {"id": fig["block"], "tab": item["tab_id"],
+                                                                "block": wv.figure_block(fig, rel, url)})
+                    if f"'{fig['block']}' updated" not in said:      # "No block with id …" is no error answer
+                        raise wv.FigureError("kein Platzhalter im Tab")
+                    done += 1
+                except wv.FigureError as exc:        # only this figure is lost
+                    _wv_log(f"{where} {n}: {exc}")
+    except Exception as exc:                         # never echo a URL or an answer
+        reached = False
+        _wv_log(f"{where}: abgebrochen ({type(exc).__name__})")
+    item["bild"] = wv.figures_bild(item["bild"], done == len(figures) and not problems)
+    _wv_log(f"{where}: {done} von {len(figures)} eingesetzt")
+    return reached
+
+
 def _wv_store_item(cfg, p, item, phase, now, states, feed) -> bool:
     """Write state, todo line and cards for one valid result item. False when a run
     that was asked for feed games only brought none."""
@@ -4962,6 +5053,12 @@ def _wochenvorbereitung_main(args) -> int:
             failed += 1
             continue
         by_id = {i["termin"]: i for i in result["termine"]}
+        for p in group:
+            item = by_id[p.appt.id]
+            if p.mode == "karten" or item.get("aktion") == "uebersprungen":
+                continue
+            if _wv_time_left(deadline, 300) < 300 or not _wv_insert_figures(cfg, p, item, link, phase, now):
+                break                                # the markers stay for the next session
         empty = [p.appt.id for p in group if not _wv_store_item(cfg, p, by_id[p.appt.id], phase, now, states, feed)]
         if empty:
             _wv_log(f"{phase} {board}: keine Spiele für {', '.join(empty)}")

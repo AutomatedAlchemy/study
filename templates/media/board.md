@@ -89,24 +89,33 @@ und Plan-Tabs. Entschieden wird beim Bauen des Tabs, nicht danach.
 **Die Stufe** steht in den Eckdaten der Kurs-CLAUDE.md, Zeile `Visualisierung`.
 Fehlt die Zeile, gilt `mittel`. Ausnahmen je Thema in derselben Zeile gehen vor.
 
-| Stufe | Skizze | Clip |
+| Stufe | Stehendes Bild (Original oder Skizze) | Clip |
 |---|---|---|
 | viel | in jedem Inhalts-Tab | zu jeder neuen Idee, in der sich etwas bewegt oder verändert |
-| mittel | wo das Thema eine Kurve, ein Diagramm, eine Geometrie oder eine Struktur hat | zu einem neuen Konzept mit Bewegung |
+| mittel | wo das Material eine Abbildung dazu hat oder das Thema eine Kurve, ein Diagramm, eine Geometrie oder eine Struktur | zu einem neuen Konzept mit Bewegung |
 | wenig | nur wo die Prüfung ein Diagramm zeichnen oder ablesen lässt | nur auf Wunsch |
 | keine | nur auf Wunsch | nur auf Wunsch |
 
 Sagt der User „mehr Bilder“ oder „weniger“, wird die Zeile in den Eckdaten
 geändert.
 
-**Zwei Formen:**
-- **Skizze**: ein stehendes Bild im Tab (Kurve, Diagramm, Strukturbild,
-  Strahlengang), selbst gebaut, klein neben dem Block, zu dem es gehört. Sie zeigt
-  nie, was die Aufgabe zeichnen oder ablesen lässt, sonst misst das Review nichts;
-  diese Skizze kommt erst mit der Korrektur.
+**Drei Formen:**
+- **Original**: eine Abbildung aus dem Kursmaterial (Folien, Skript, Übungsblatt,
+  Altklausur, Tafelfoto), ausgeschnitten. **Erste Wahl für das stehende Bild**
+  (Nutzervorgabe 20.12.2026: es erinnert an die Vorlesung). Vor jeder
+  Bild-Entscheidung die Seiten des Materials zum Thema ansehen, nicht nur ihren
+  Text lesen. Unter dem Bild steht die Quelle: Vorlesung, Foliensatz, Foliennummer.
+- **Skizze**: selbst gebaut (Kurve, Diagramm, Strukturbild, Strahlengang), wenn das
+  Material nichts Passendes hat oder etwas zeigen soll, was dort fehlt. Auch neben
+  einem Original erlaubt.
 - **Clip**: ein vertontes Erklärvideo, Mechanik in §„Clip“.
 
-**Reihenfolge:** Tab samt Skizze bauen, im Fortschritt eintragen, Clip anstoßen,
+Original und Skizze stehen klein neben dem Block, zu dem sie gehören. Sie zeigen nie,
+was die Aufgabe zeichnen oder ablesen lässt, sonst misst das Review nichts; dieses
+Bild kommt erst mit der Korrektur. Ein Original mit abgedeckter Beschriftung ist
+selbst eine gute Aufgabe („Was steht an 1, 2, 3?“).
+
+**Reihenfolge:** Tab samt Bild bauen, im Fortschritt eintragen, Clip anstoßen,
 die `Bild:`-Zeile buchen (unten), übergeben (§„Häppchen übergeben“), warten.
 Der Clip zum aktuellen Tab ist kein
 Vorbauen: er wird gestartet, bevor der Wait beginnt, und läuft im Hintergrund.
@@ -114,11 +123,34 @@ Der User wartet nie auf einen Render. Ist der Clip fertig, hängt ihn der
 Hauptkontext als Video-Block unten an denselben Tab.
 
 **Entscheidung buchen:** in `todo.md` beim Eintrag des Tabs eine Zeile
-`Bild: Skizze`, `Bild: Clip`, `Bild: Skizze + Clip` oder
-`Bild: keins (<Grund in wenigen Wörtern>)`. Ein Tab ohne diese Zeile ist nicht
+`Bild: Original (<Foliensatz> S. 12)`, `Bild: Skizze (<warum kein Original>)`,
+`Bild: Clip`, Kombinationen mit `+`, oder `Bild: keins (<Grund in wenigen Wörtern>)`. Ein Tab ohne diese Zeile ist nicht
 fertig gebaut. Gehört der Tab zu keinem Kurs (eine Veranstaltung ohne Kursordner),
 gilt `mittel` und die Zeile entfällt; dafür wird keine Datei angelegt. (Bis 29.10.2026 bekamen 4 von 25 Inhalts-Tabs einen Clip, und
 keine Session hat je gesagt, warum sie keinen gebaut hat.)
+
+## Originalbild ausschneiden
+
+1. **Finden:** die Seiten zum Thema klein rendern und als einen Bogen ansehen:
+   `pdftoppm -r 40 -png -f 1 -l 24 <pdf> <tmp>/klein`, dann `montage -label '%f'
+   <tmp>/klein-*.png -tile 6x -geometry +4+4 <tmp>/bogen.png`. Präsentationen vorher
+   mit `soffice --headless --convert-to pdf` umwandeln.
+2. **Zuschneiden:** die Seite mit `pdftoppm -r 200` rendern, ansehen, Bereich ablesen
+   (Pixel des Originals, nicht der verkleinerten Anzeige) und mit `pdftoppm -r 200 -f N
+   -l N -x X -y Y -W B -H H -png -singlefile` ausschneiden. Achsen, Einheiten und
+   Legende bleiben drin; Folientitel, Logo und Fließtext fallen weg.
+3. **Abdecken**, falls die Beschriftung die Antwort ist: weiße Kästen mit Nummer.
+4. **Ansehen, immer:** den fertigen Zuschnitt vor dem Hochladen öffnen. Ist nichts
+   Wichtiges abgeschnitten, ist alles lesbar, deckt jeder Kasten seine Beschriftung
+   ganz?
+5. Als Bild-Block mit Quelle und Bildbeschreibung an seine Stelle setzen.
+
+**Bilder der Nachtläufe:** die Wochenvorbereitung schneidet Originalbilder per Skript aus
+und setzt sie in die Blöcke `bild_original…`; niemand hat sie vorher angesehen. Die
+erste Session, die den Tab übergibt oder reviewt, sieht sie einmal an (`screenshot_tab`)
+und ersetzt ein schlecht geschnittenes. Steht in so einem Block noch „Abbildung:
+<Datei>, Seite <n>“ oder in `todo.md` „Original offen“, hat es nicht geklappt: das Bild
+selbst ausschneiden, den Block mit `update_block` ersetzen, die `Bild:`-Zeile berichtigen.
 
 ## Kursübersicht (Tab 0)
 
@@ -200,6 +232,12 @@ ohne `select_tab`. Eine Korrektur darf auf den Tab verweisen („steht in
     konnte"). Am Ende des korrigierten Tabs steht genau EIN `submit`-Knopf
     „Weiter → H03"; erst sein Klick löst `select_tab` aus. Wechselt er selbst,
     gilt das genauso.
+  - **Das nächste Häppchen gehört zu einem anderen Kurs:** es kommt auf das Board
+    dieses Kurses, und der Wechsel zwischen Tabs reicht nicht bis dorthin. Der Knopf
+    am Ende des korrigierten Tabs heißt dann „Weiter → <Kurs> H03" und ist ein
+    Link-Knopf (`href`) auf Board und Tab. Er bringt den User selbst hin und löst
+    kein Ereignis aus; gewartet wird gleich auf die Abgabe im neuen Tab. Vor jedem
+    Schreiben das gemeinte Board neu wählen.
 - Danach auf die Abgabe warten, siehe §„Auf den User warten". Der Clip zum Tab
   ist zu diesem Zeitpunkt schon angestoßen.
 

@@ -102,7 +102,7 @@ Each course says it in one Eckdaten row of its `CLAUDE.md`:
 `| **Visualisierung** | viel | mittel | wenig | keine; exceptions per topic |`.
 Without the row, `mittel` applies, and the next session proposes a level and
 asks you once. The medium file says what a level means there (on the board: a
-still sketch in the tab, a narrated manim clip for ideas with motion). The
+figure cut out of the course material, or a sketch where the material has none, a narrated manim clip for ideas with motion). The
 session decides while it builds each tab, before it hands the tab over, and
 writes the decision into `todo.md` as a `Bild: …` line, including the reason
 when there is no picture. Say "mehr Bilder" or "weniger" to change the level.

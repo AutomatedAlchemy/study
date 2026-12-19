@@ -180,6 +180,11 @@ A file counts as new when its `file_history` timestamp in the material folder's
 `METADATA.md` is later than the stored one. When nothing is new, no model runs. When the
 material was not synchronised today, the run records that instead of a result.
 
+- **Figures from your slides:** when a PDF in the material folder has a fitting figure, the run names
+  file, page and area, and the script cuts it out and puts it into the tab with its source (at most 3
+  per appointment). Unclear borders keep more of the slide. If it fails, a line with file and page
+  stays in the tab and the next session inserts the figure. Needs `pdftoppm` (poppler-utils) and
+  Pillow. PowerPoint files are not cut.
 - **Nachbereitung (`abend`):** it runs for an appointment only when something says what was
   covered: a file you changed in the material folder that day (a Xournal++ file, a photo, a
   PDF), new files from StudOn, or a line with that day's date that a session wrote into the

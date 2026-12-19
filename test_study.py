@@ -1860,6 +1860,20 @@ def test_board_template_has_the_review_wait_and_key_rules():
     assert "Freitext-Antworten" in text and "ohne Schlüssel" in text
 
 
+def test_media_prefer_original_figures_and_night_runs_only_name_them():
+    """User 2026-12-20: figures from the course material come before own sketches.
+    The cutting steps need a shell, so the unattended prompt must not carry them: its
+    model names file, page and box, and the script cuts."""
+    import wochenvorbereitung as wv
+    board = (HERE / "templates" / "media" / "board.md").read_text(encoding="utf-8")
+    xournal = (HERE / "templates" / "media" / "xournalpp.md").read_text(encoding="utf-8")
+    assert "Erste Wahl für das stehende Bild" in board and "## Originalbild ausschneiden" in board
+    assert "erste Wahl ist eine Abbildung aus dem Kursmaterial" in xournal
+    prompt = wv.build_system_prompt(board)
+    assert "Erste Wahl für das stehende Bild" in prompt and "Original offen" in prompt
+    assert "pdftoppm" not in prompt and '"abbildungen"' in prompt and "Bild-Id aus dem Auftrag" in prompt
+
+
 # ---- launcher icon --------------------------------------------------------
 def test_refresh_icon_writes_next_to_the_registry_and_counts_courses(tmp_path):
     ws = tmp_path / "kurs"

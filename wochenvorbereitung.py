@@ -14,6 +14,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import unicodedata
@@ -1188,7 +1189,7 @@ def allowed_opencode(permission: dict) -> set:
 # ----------------------------------------------------------------------------
 BOARD_SECTIONS = ("## Struktur", "## Blöcke bauen", "## Bild zu jedem Inhalts-Tab")
 _APPOINTMENT_BULLETS = ("Zeitfenster", "Wochenvorbereitung")
-_NOT_UNATTENDED = ("Wait", "Noch eins", "authenticate", "wait_url", "einladen")
+_NOT_UNATTENDED = ("Wait", "Noch eins", "authenticate", "wait_url", "einladen", "mehr Bilder")
 
 
 def unattended_board_text(board_md: str) -> str:
@@ -1225,12 +1226,13 @@ Dieser Lauf ist unbeaufsichtigt. Niemand antwortet im Chat. Diese Regeln gelten 
 - Ein Tab, den du nicht in diesem Lauf gebaut hast und der im Auftrag nicht als „in Ort und Stelle erlaubt“ steht: nur append_blocks mit einem Block „Neu seit <Zeit>“, bei einer Nachbereitung mit den Blöcken aus dem Auftrag. Ein geänderter Schlüssel würde den Score verfälschen.
 - Eine Nachbereitung stützt sich nur auf die Belege im Auftrag: Notizen des Tages, neue Folien, Session-Einträge. Sagt keiner davon, was in der Veranstaltung dran war, schreibst du nichts: aktion „uebersprungen“ mit grund „kein Beleg, was dran war“. Das vorbereitete Thema allein ist kein Beleg.
 - Steht „in Ort und Stelle erlaubt“ im Auftrag, darfst du nur die dort genannten Block-Ids mit update_block ersetzen. Das Thema geht dann von „vermutet“ auf „laut Folien <Datei>“.
+- Originalbild: zeigt das Material eine passende Abbildung (PDF-Seiten mit Read ansehen), setz an ihre Stelle einen markdown-Block „Abbildung: <Datei>, Seite <n>: <was sie zeigt>“ mit der Bild-Id aus dem Auftrag (weitere „…_2“) und nenn ihn in abbildungen. Das Skript ersetzt ihn nach dem Lauf durch das Bild. seite zählt die PDF-Seiten. box umfasst die Abbildung mit Achsen, Beschriftung und Legende, als Anteile der Seite [links, oben, rechts, unten]; null ist die ganze Seite. Sie verrät keine Antwort des Selbstchecks. Feld bild: „Bild: Original offen (<Datei> S. <n>)“.
 - Jeder Schlüssel ist selbst nachgerechnet. Die Vermutung zum Thema ist als Vermutung ausgewiesen.
 - Zum Schluss genau ein JSON-Objekt als letzte Ausgabe, ohne Text davor oder danach, nach diesem Schema:
 {"termine": [{"termin": "<id>", "aktion": "gebaut" | "angehaengt" | "geaendert" | "uebersprungen" | "karten", "grund": "<nur bei uebersprungen>",
   "tab_id": "<id>", "bloecke": {"<Name>": "<Block-Id>"}, "thema": "<kurz>", "thema_quelle": "vermutet" | "folien" | "notizen" | "session",
   "dateien": ["<Datei>"], "schluessel": ["<Antwort je Selbstcheck-Aufgabe>"],
-  "bild": "Bild: <Entscheidung und Grund>", "karten": [<1-2 Karten>], "vorschau": "<ein Satz, höchstens 200 Zeichen>",
+  "bild": "Bild: <Entscheidung und Grund>", "abbildungen": [<höchstens 3> {"block": "<Id>", "datei": "<Datei>", "seite": 3, "box": [0.1, 0.2, 0.9, 0.8], "zeigt": "<kurz>"}], "karten": [<1-2 Karten>], "vorschau": "<ein Satz, höchstens 200 Zeichen>",
   "spiele": [<3-5 Karten, nur wenn der Auftrag Spiele verlangt>]}]}
 Bei „uebersprungen“ reichen termin, aktion und grund. Bei „angehaengt“ ohne neue Selbstcheck-Aufgabe ist schluessel eine leere Liste. Bei „karten“ (der Auftrag verlangt nur Spiele, nichts am Board) reichen termin, aktion und spiele. `bloecke` nennt die Block-Ids, die du angelegt hast (Notizfelder, „Heute vermutlich“, Selbstcheck), für spätere Läufe.
 Eine Karte: {"thema": "<Kürzel>", "front": "<höchstens 300 Zeichen>", "input": {"widget": "radio" | "select" | "number", "options": [...nur bei radio/select]}, "answer": <genauer Optionstext oder Zahl>, "back": "<höchstens 3 Sätze>"}
@@ -1372,6 +1374,7 @@ def build_task_message(plans, now: datetime, cfg: Config, dossier_fn=lambda cour
             f"Titel: {a.title} ({a.kind}), {a.start:%H:%M}-{a.end:%H:%M}, {a.building}, {a.lecturer}",
             f"Fenster: starts_at={a.start.isoformat(timespec='minutes')} ends_at={a.end.isoformat(timespec='minutes')}",
             f"Auftrag: {how}",
+            f"Bild-Id: {'nb_' if p.mode == 'nach' else ''}{figure_id(now)}" if p.mode != "karten" else "",
             f"Kursordner: {e.course}",
             f"Materialordner: {cfg.material_root / e.material}" if p.mode != "frei" else
             "Materialordner des Kurses: " + ", ".join(sorted(
@@ -1682,6 +1685,177 @@ def validate_result(data, expected_ids, min_cards: int = 1, cards_only=()) -> li
                 errs += [f"{where}.karten[{j}]: {e}" for e in validate_card(card)]
     errs += [f"Termin {t} fehlt im Ergebnis" for t in expected_ids if t not in seen]
     return errs
+
+
+# ----------------------------------------------------------------------------
+# original figures: the model names file, page and box, the script cuts and inserts
+# ----------------------------------------------------------------------------
+# The unattended model has no shell and no upload. It leaves a marker block and names the figure in
+# `abbildungen`; after the run main.py renders it with pdftoppm, uploads it and replaces the marker. Every
+# failure leaves the marker for the next interactive session and never fails the run.
+FIGURES_MAX = 3                # per appointment
+FIGURE_LONG_PX = 2600          # long side of the rendered page
+FIGURE_BYTES_MAX = 8 * 1024 * 1024
+FIGURE_TIMEOUT_S = 60
+FIGURE_QUIET = 24              # grey levels a line may vary and still count as empty background
+_FIGURE_ID = re.compile(r"(nb_)?bild_original(_[a-z0-9]{1,20}){0,2}")
+
+
+class FigureError(Exception):
+    """One figure cannot be inserted. The message goes into the log: no URL, no server answer."""
+
+
+# Counters of a list_tabs row that mean the user's work is waiting: nothing writes into that tab.
+TAB_WAITING = ("submissions_you_have_not_read", "submissions_read_but_unanswered", "pending_events",
+               "answers_the_board_did_not_mark")
+
+
+def figure_id(now: datetime) -> str:
+    """The marker id of one run. It differs per run because the board accepts an id twice in a tab and
+    `update_block` then replaces the first: a repeated id would overwrite an older picture."""
+    return f"bild_original_{now:%m%d%H%M}"
+
+
+def valid_figures(entries, base: str, old=()) -> tuple:
+    """(usable entries, problems) of a model's `abbildungen`. Each entry is checked alone. Its block is
+    `base` (the run's `figure_id`) with an optional „nb_“ and suffix, or one of `old`, the blocks the run
+    may replace in place. A missing or implausible `box` becomes None: the whole page."""
+    good, problems, seen = [], [], set()
+    if entries is not None and not isinstance(entries, list):
+        return [], ["abbildungen ist keine Liste"]
+    for i, e in enumerate(entries or []):
+        e = e if isinstance(e, dict) else {}
+        block, name, page, box = e.get("block"), e.get("datei"), e.get("seite"), e.get("box")
+        if (not isinstance(block, str) or not _FIGURE_ID.fullmatch(block) or block in seen
+                or not (block in old or re.fullmatch(rf"(nb_)?{base}(_[a-z0-9]+)?", block))):
+            problems.append(f"abbildungen[{i}]: block ungültig oder doppelt")
+        elif not isinstance(name, str) or not name.strip():
+            problems.append(f"abbildungen[{i}]: datei fehlt")
+        elif not isinstance(page, int) or isinstance(page, bool) or page < 1:
+            problems.append(f"abbildungen[{i}]: seite ist keine Seitenzahl")
+        elif len(good) >= FIGURES_MAX:
+            problems.append(f"abbildungen[{i}]: mehr als {FIGURES_MAX}")
+        else:
+            seen.add(block)
+            good.append({"block": block, "datei": name.strip(), "seite": page, "box": _figure_box(box),
+                         "zeigt": model_text(e.get("zeigt") or "")})
+    return good, problems
+
+
+def _figure_box(box) -> "tuple | None":
+    """[left, top, right, bottom] as shares of the page, or None for the whole page."""
+    if not isinstance(box, (list, tuple)) or len(box) != 4 or not all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1 for v in box):
+        return None
+    left, top, right, bottom = box
+    if right - left < 0.1 or bottom - top < 0.1 or (right - left) * (bottom - top) > 0.8:
+        return None
+    return left, top, right, bottom
+
+
+def figure_pdf(folders, name: str) -> tuple:
+    """(path, name inside its material folder) of the PDF the model named, found in the script's own
+    listing of the material folders: the relative path, the full path, or a file name that occurs once.
+    Anything else is a FigureError, a link out of the folder included."""
+    by_name: dict = {}
+    for folder in folders:
+        root = Path(folder).resolve()
+        for path in sorted(root.rglob("*")):
+            if path.suffix.lower() != ".pdf" or not path.is_file() or not path.resolve().is_relative_to(root):
+                continue
+            rel = path.relative_to(root)
+            hit = (path, str(rel))
+            if name in (str(rel), str(path), str(Path(folder) / rel)):
+                return hit
+            by_name.setdefault(path.name, []).append(hit)
+    hits = by_name.get(Path(name).name) or []
+    if len(hits) != 1:
+        raise FigureError("Datei mehrdeutig" if hits else "Datei nicht im Materialordner")
+    return hits[0]
+
+
+def figure_folders(cfg: Config, plan) -> list:
+    """The material folder of the appointment; on a day without one, all folders of the course."""
+    if plan.mode == "frei":
+        names = sorted({e.material for e in cfg.entries.values() if e.course == plan.entry.course})
+    else:
+        names = [plan.entry.material]
+    return [cfg.material_root / n for n in names if n and (cfg.material_root / n).is_dir()]
+
+
+def render_figure(pdf: Path, page: int, box, out: Path, run=subprocess.run) -> Path:
+    """Render one PDF page to `out` (PNG), cut it to `box` and return `out`."""
+    prog = shutil.which("pdftoppm")
+    if prog is None:
+        raise FigureError("pdftoppm fehlt")
+    stem = out.with_suffix("")
+    # One page, no larger than FIGURE_LONG_PX. A page number behind the end gives an error, no file.
+    try:
+        done = run([prog, "-png", "-singlefile", "-cropbox", "-f", str(page), "-l", str(page),
+                    "-scale-to", str(FIGURE_LONG_PX), str(pdf), str(stem)],
+                   capture_output=True, timeout=FIGURE_TIMEOUT_S, stdin=subprocess.DEVNULL)
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        raise FigureError(f"pdftoppm: {type(exc).__name__}") from None
+    if done.returncode or not out.is_file():
+        raise FigureError(f"Seite {page} nicht gerendert")
+    if box is not None:
+        _cut_figure(out, box)
+    if out.stat().st_size > FIGURE_BYTES_MAX:
+        raise FigureError("Bild ist zu groß")
+    return out
+
+
+def _cut_figure(png: Path, box) -> bool:
+    """Cut `png` to `box`. A model's box is a few percent off, and nobody looks at the result before the
+    user does, so each side moves outwards until it runs through empty background. A side that finds none
+    nearby goes to the edge of the page: too much slide is better than an axis without its label."""
+    try:
+        from PIL import Image
+    except ImportError:
+        return False
+    with Image.open(png) as src:
+        img = src.convert("RGB")
+    grey = img.convert("L")
+    w, h = img.size
+    edge = (0, 0, w, h)
+    band = max(4, round(max(w, h) * 0.005))         # this much empty space along a side
+    pad = round(max(w, h) * 0.012)
+    reach = (round(w * 0.1), round(h * 0.1))        # how far a side may move before it gives up
+    start = [max(0, int(box[0] * w) - pad), max(0, int(box[1] * h) - pad),
+             min(w, int(box[2] * w) + pad), min(h, int(box[3] * h) + pad)]
+    side = list(start)
+
+    def empty(i: int) -> bool:
+        left, top, right, bottom = side
+        strip = ((left, top, left + band, bottom), (left, top, right, top + band),
+                 (right - band, top, right, bottom), (left, bottom - band, right, bottom))[i]
+        low, high = grey.crop(strip).getextrema()
+        return high - low <= FIGURE_QUIET
+
+    step = max(2, band // 3)
+    moved = True
+    while moved:                                    # a side that moved makes the others longer: look again
+        moved = False
+        for i in range(4):
+            while side[i] != edge[i] and not empty(i):
+                side[i] = max(0, side[i] - step) if i < 2 else min(edge[i], side[i] + step)
+                if abs(side[i] - start[i]) > reach[i % 2]:
+                    side[i] = edge[i]
+                moved = True
+    img.crop(tuple(side)).save(png, "PNG")
+    return True
+
+
+def figure_block(fig: dict, rel: str, url: str) -> dict:
+    """The image block that replaces a marker. The caption names file and page, as in the lecture."""
+    source = f"{model_text(Path(rel).stem, 120)}, Seite {fig['seite']}"
+    return {"type": "image", "id": fig["block"], "src": url,
+            "alt": fig["zeigt"] or f"Abbildung aus {source}", "caption": f"Aus den Unterlagen: {source}"}
+
+
+def figures_bild(bild: str, done: bool) -> str:
+    """The `Bild:` line after the script's turn: "Original offen" stays while a marker is left."""
+    return re.sub(r"\bOriginal( offen)?\b", "Original" if done else "Original offen", bild)
 
 
 # ----------------------------------------------------------------------------

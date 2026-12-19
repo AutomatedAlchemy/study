@@ -1132,7 +1132,7 @@ def test_abend_runs_only_with_a_tab_and_evidence(env):
     done = plan(evening, {kor.id: {"lines": ["x"]}}, dict(seen, phasen=["abend"]))[0]
     assert not done.run and "schon erledigt" in done.reason
     msg = wv.build_task_message([hit], evening, cfg)
-    for must in ("Nachbereitung anhängen (Tab t1", "nb_korrektur", "Vorbereitetes Thema", "Passivfilme",
+    for must in ("Nachbereitung anhängen (Tab t1", "Bild-Id: nb_bild_original_", "nb_korrektur", "Vorbereitetes Thema", "Passivfilme",
                  "2311.xopp", "Session-Einträge vom 23.11.", "Thema bestätigt"):
         assert must in msg, must
 
@@ -1569,3 +1569,186 @@ def test_timer_templates_start_the_run_under_claude():
     for service in services:
         exec_start = [ln for ln in service.read_text(encoding="utf-8").splitlines() if ln.startswith("ExecStart=")]
         assert len(exec_start) == 1 and "--engine claude --wochenvorbereitung" in exec_start[0], service.name
+
+
+# --- original figures ------------------------------------------------------------------------
+def fig(**kw):
+    return {"block": "bild_original_1015", "datei": "folien.pdf", "seite": 2, "box": [.1, .2, .6, .7],
+            "zeigt": "Spektrum", **kw}
+
+
+def test_valid_figures_checks_each_entry_alone():
+    def check(entries, old=()):
+        return wv.valid_figures(entries, "bild_original_1015", old)
+    good, problems = check([
+        fig(), fig(block="nb_bild_original_1015_2", box=None), fig(block="kopf"), fig(),
+        fig(block="bild_original_1015_a", seite=True), fig(block="bild_original_1015_b", datei=" "), "x"])
+    assert [f["block"] for f in good] == ["bild_original_1015", "nb_bild_original_1015_2"]
+    assert len(problems) == 5 and good[0]["box"] == (.1, .2, .6, .7)
+    for box in ([.1, .2, .6], [.6, .2, .1, .7], [0, 0, 1, 1], [.1, .2, .15, .7], [.1, .2, float("nan"), .7], "x"):
+        assert check([fig(box=box)])[0][0]["box"] is None
+    assert check(None) == ([], []) and check({})[1]
+    many = [fig(block=f"bild_original_1015_{i}", zeigt=[i]) for i in range(5)]
+    assert len(check(many)[0]) == wv.FIGURES_MAX
+    other = [fig(block="bild_original_0900")]                          # a marker of an earlier run
+    assert check(other)[0] == [] and check(other, ["bild_original_0900"])[0]
+
+
+def test_figure_pdf_stays_inside_the_material(tmp_path):
+    mat, out = tmp_path / "mat", tmp_path / "fremd.pdf"
+    (mat / "a").mkdir(parents=True), (mat / "b").mkdir()
+    for p in (mat / "a" / "doppelt.pdf", mat / "b" / "doppelt.pdf", mat / "a" / "eins.pdf", out, mat / "x.txt"):
+        p.write_bytes(b"x")
+    (mat / "link.pdf").symlink_to(out)
+    assert wv.figure_pdf([mat], "eins.pdf") == (mat / "a" / "eins.pdf", "a/eins.pdf")
+    assert wv.figure_pdf([mat], "b/doppelt.pdf")[1] == "b/doppelt.pdf"
+    assert wv.figure_pdf([mat], str(mat / "a" / "eins.pdf"))[1] == "a/eins.pdf"
+    for name in ("doppelt.pdf", "../fremd.pdf", str(out), "link.pdf", "x.txt", "fehlt.pdf"):
+        with pytest.raises(wv.FigureError):
+            wv.figure_pdf([mat], name)
+
+
+def test_cut_figure_grows_to_empty_background(tmp_path):
+    Image = pytest.importorskip("PIL.Image")
+    from PIL import ImageDraw
+    page = Image.new("RGB", (1000, 800), "white")
+    draw = ImageDraw.Draw(page)
+    draw.rectangle((300, 300, 600, 600), fill="black")
+    draw.rectangle((270, 400, 285, 500), fill="black")       # an axis label left of the figure
+    draw.rectangle((0, 0, 1000, 60), fill="navy")            # the slide's title bar
+    png = tmp_path / "p.png"
+    page.save(png)
+    assert wv._cut_figure(png, (.29, .4, .58, .7))           # cuts through the label and the figure
+    with Image.open(png) as cut:
+        assert cut.width < 450 and cut.height < 420          # the rest of the page is gone
+        dark = cut.convert("L").point(lambda v: 255 if v < 128 else 0).getbbox()
+    assert (dark[2] - dark[0], dark[3] - dark[1]) == (331, 301)      # figure and label are whole
+
+
+def test_render_figure_reports_why_it_failed(tmp_path, monkeypatch):
+    monkeypatch.setattr(wv.shutil, "which", lambda name: None)
+    with pytest.raises(wv.FigureError, match="pdftoppm fehlt"):
+        wv.render_figure(tmp_path / "a.pdf", 1, None, tmp_path / "o.png")
+
+
+def test_render_figure_with_a_real_pdf(tmp_path):
+    if not wv.shutil.which("pdftoppm"):
+        pytest.skip("pdftoppm missing")
+    Image = pytest.importorskip("PIL.Image")
+    pdf, out = tmp_path / "a.pdf", tmp_path / "o.png"
+    Image.new("RGB", (400, 300), "white").save(pdf)
+    assert wv.render_figure(pdf, 1, None, out) == out
+    with Image.open(out) as img:
+        assert max(img.size) == wv.FIGURE_LONG_PX
+    with pytest.raises(wv.FigureError, match="Seite 9"):
+        wv.render_figure(pdf, 9, None, tmp_path / "p.png")
+
+
+def _figure_run(env, monkeypatch, figures, *, row=None, call=None):
+    """A whole `woche` run whose model names `figures`; returns (exit code, board calls, states)."""
+    monkeypatch.setattr(sys, "argv", ["study", "--engine", "claude", "--wochenvorbereitung", "woche"])
+    monkeypatch.setattr(m, "_fetch_bearer", lambda link: "TOK")
+    monkeypatch.setattr(m, "_select_board", lambda *a: None)
+    monkeypatch.setattr(m, "_put_asset", lambda url, png: f"https://board/asset/{png.name}")
+    monkeypatch.setattr(wv, "figure_pdf", lambda folders, name: (Path(name), name))
+
+    def render(pdf, page, box, out):
+        if page == 99:
+            raise wv.FigureError("Seite 99 nicht gerendert")
+        return out
+    monkeypatch.setattr(wv, "render_figure", render)
+    calls = []
+
+    def board(bearer, tool, args):
+        calls.append((tool, args))
+        if call:
+            call(tool)
+        if tool == "list_tabs":
+            return json.dumps({"tabs": [row or {"id": "tab-1", "pending_events": 0}]}) + "\nHinweis"
+        if tool == "request_upload":
+            return json.dumps({"put_url": "https://board/upload?t=GEHEIM"})
+        if args["id"].endswith("_fehlt"):
+            return f"No block with id '{args['id']}'."        # the real answer, 2026-12-20
+        return f"Block '{args['id']}' updated."
+    monkeypatch.setattr(m, "_board_call", board)
+
+    def engine(argv, *a):
+        base = re.search(r"^Bild-Id: (bild_original_\d{8})$", argv[2], re.M).group(1)
+        named = json.loads(json.dumps(figures).replace("bild_original_1015", base))
+        items = [dict(good_item(i), bild="Bild: Original offen (folien.pdf S. 2)", abbildungen=named)
+                 for i in re.findall(r"## Termin (\S+)", argv[2])]
+        return json.dumps({"type": "result", "result": json.dumps({"termine": items})})
+    monkeypatch.setattr(m, "_wv_run_engine", engine)
+    code = m._main()
+    states = [json.loads(f.read_text()) for f in (env / "state" / "termine").glob("*.json")]
+    return code, calls, states
+
+
+def test_night_run_replaces_the_markers(env, monkeypatch):
+    code, calls, states = _figure_run(env, monkeypatch, [fig()])
+    assert code == 0 and [s["bild"] for s in states] == ["Bild: Original (folien.pdf S. 2)"] * 2
+    update = next(a for t, a in calls if t == "update_block")
+    assert update["tab"] == "tab-1" and update["id"] == update["block"]["id"] and wv._FIGURE_ID.fullmatch(update["id"])
+    assert update["block"]["type"] == "image" and "folien, Seite 2" in update["block"]["caption"]
+
+
+def test_figure_marker_ids_differ_per_run_and_for_a_nachbereitung():
+    early, late = datetime(2026, 12, 20, 5, 0), datetime(2026, 12, 20, 20, 15)
+    assert wv.figure_id(early) == "bild_original_12200500" != wv.figure_id(late)
+    nb = fig(block="nb_bild_original_12202015_2")
+    assert wv.valid_figures([nb], wv.figure_id(late))[0] and not wv.valid_figures([nb], wv.figure_id(early))[0]
+
+
+@pytest.mark.parametrize("figures", [7, [3, None, {"block": ["x"]}], [fig(datei={"a": 1})]])
+def test_junk_figures_never_fail_the_run(env, monkeypatch, figures):
+    if figures == 7:
+        monkeypatch.setattr(wv, "valid_figures", lambda *a: 1 / 0)      # even a bug in the check
+        figures = [fig()]
+    code, calls, states = _figure_run(env, monkeypatch, figures)
+    assert code == 0 and len(states) == 2 and not calls
+
+
+@pytest.mark.parametrize("kw", [
+    {"figures": [fig(), fig(block="bild_original_1015_b", seite=99)]},                        # one of two fails
+    {"figures": [fig()], "row": {"id": "tab-1", "submissions_you_have_not_read": 1}},    # the user's work waits
+    {"figures": [fig(block="bild_original_1015_fehlt")]},                                     # no such marker
+    {"figures": [fig()], "row": {"id": "anderer-tab"}},
+])
+def test_a_figure_that_fails_keeps_its_marker_and_the_run(env, monkeypatch, kw):
+    code, calls, states = _figure_run(env, monkeypatch, kw.pop("figures"), **kw)
+    assert code == 0 and all(s["bild"].startswith("Bild: Original offen") for s in states)
+    if "row" in kw:
+        assert {t for t, _ in calls} == {"list_tabs"}
+
+
+def test_a_dead_board_costs_only_the_figures(env, monkeypatch):
+    log = []
+    monkeypatch.setattr(m, "_wv_log", log.append)
+
+    def dead(tool):
+        if tool == "update_block":
+            raise OSError("https://board/upload?t=GEHEIM")
+    code, _, states = _figure_run(env, monkeypatch, [fig()], call=dead)
+    assert code == 0 and all(s["bild"].startswith("Bild: Original offen") for s in states)
+    assert any("abgebrochen (OSError)" in line for line in log) and "GEHEIM" not in "".join(log)
+
+
+def test_put_asset_talks_only_to_the_board(tmp_path, monkeypatch):
+    import io
+    import urllib.request
+    png = tmp_path / "a.png"
+    png.write_bytes(b"PNG")
+    origin = m._board_mcp_url().rsplit("/mcp", 1)[0]
+    sent, answer = [], {"url": "/b/x/asset/1.png"}
+
+    def fake(req, timeout=0):
+        sent.append((req.get_method(), req.full_url, req.data))
+        return io.BytesIO(json.dumps(answer).encode())
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    assert m._put_asset(origin + "/b/x/upload?t=1", png) == origin + "/b/x/asset/1.png"
+    assert sent == [("PUT", origin + "/b/x/upload?t=1", b"PNG")]
+    with pytest.raises(wv.FigureError):
+        m._put_asset("https://evil.example/upload", png)
+    answer["url"] = "https://evil.example/a.png"
+    with pytest.raises(wv.FigureError):
+        m._put_asset(origin + "/b/x/upload?t=2", png)

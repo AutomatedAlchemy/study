@@ -12,12 +12,17 @@
 - **Kursübersicht** (§Kursübersicht der Kurs-CLAUDE.md): ein aufgabenfreies
   Lesedokument `kursuebersicht.tex` → PDF im Kurs-Ordner, sofort in Firefox
   öffnen; die Bestätigung kommt im Chat, dann die Zeile in `todo.md`.
-- **Bild im Häppchen:** beim Bauen eine Skizze (TikZ/pgfplots) ins PDF setzen,
+- **Bild im Häppchen:** erste Wahl ist eine Abbildung aus dem Kursmaterial, mit
+  `pdftoppm -r 200 -f N -l N -x X -y Y -W B -H H -png -singlefile` ausgeschnitten,
+  angesehen und mit Quelle (Foliensatz, Seite) per `\includegraphics` gesetzt. Hat das
+  Material nichts Passendes: eine Skizze (TikZ/pgfplots). Wie oft, richtet sich
   nach der Eckdaten-Zeile `Visualisierung` der Kurs-CLAUDE.md (fehlt sie: `mittel`).
-  `viel` = in jedem Häppchen, `mittel` = wo das Thema eine Kurve, ein Diagramm,
+  `viel` = in jedem Häppchen, `mittel` = wo das Material eine
+  Abbildung dazu hat oder das Thema eine Kurve, ein Diagramm,
   eine Geometrie oder eine Struktur hat, `wenig` = nur wo die Prüfung ein Diagramm
   zeichnen oder ablesen lässt, `keine` = nur auf Wunsch. Nie das, was die Aufgabe
-  zeichnen lässt. In `todo.md` beim Häppchen `Bild: Skizze` oder
+  zeichnen oder ablesen lässt. In `todo.md` beim Häppchen
+  `Bild: Original (<Datei> S. n)`, `Bild: Skizze (<warum kein Original>)` oder
   `Bild: keins (<Grund>)`.
 - **Neues Häppchen:** das PDF sofort selbst in Firefox öffnen, nicht nachfragen.
 - **Abgabe:** der User sagt Bescheid, wenn er fertig ist; gelesen wird das

@@ -445,9 +445,14 @@ The split follows the Kursübersicht:
   template placeholder starts with « and does not match. The dossier says
   `Visualisierung: <Stufe>` or `Visualisierung: fehlt`.
 - **Meaning and form** are the medium's: `board.md` §„Bild zu jedem
-  Inhalts-Tab“ (a table level → sketch / clip, the build order, the `Bild: …`
+  Inhalts-Tab“ (a table level → still picture / clip; a figure cut out of the course
+  material comes before a self-drawn sketch, user 2026-12-20; the build order, the `Bild: …`
   line in todo.md) and §„Clip“ (the manim mechanics); `xournalpp.md` has one
-  bullet (a TikZ sketch in the PDF). The section sits right after „Blöcke
+  bullet (a TikZ sketch in the PDF). The cutting steps are in their own section,
+  §„Originalbild ausschneiden“, so they stay out of the unattended prompt: the model of a
+  night run has no shell. It names file, page and box, and the script cuts (section
+  Wochenvorbereitung).
+  „Bild zu jedem Inhalts-Tab“ sits right after „Blöcke
   bauen“ on purpose: deciding the picture is part of building the tab.
 - **Presence** is the launcher's: `_visual_brief` asks the session to propose a
   level, ask once and write the row. It goes into `opening_message` only while
@@ -693,6 +698,17 @@ without a person. Invariants:
   before the engine starts and fails the group unless the answer names the board. The board is
   stored on the run's link, so the run needs a link of its own. Found on the first real run
   (2026-11-23): without this the tab for "Spielplatz" landed on the board the user had open.
+- **The script inserts original figures, not the model** (user 2026-12-20). The model leaves a marker
+  block `bild_original…` and names file, page and box in `abbildungen`. The block id comes from the
+  script and differs per run (`figure_id`): the board accepts an id twice in a tab, and `update_block`
+  then replaces the first, which would be an older picture. After the run
+  `_wv_insert_figures` (main.py) renders the page with pdftoppm, cuts it (`_cut_figure`: a side moves
+  outwards until it runs through empty background, else to the page edge), uploads it and replaces the
+  marker. `request_upload` stays in `BOARD_DENIED`. The file must be in the script's own listing of the
+  material folder, the tab must be on the board with no work of the user waiting, and both upload
+  addresses must be the board's. The upload address is a credential: errors log a type, never an answer.
+  A failed figure keeps its marker and „Original offen“ and never fails the run. Needs pdftoppm
+  (poppler-utils) and, for cutting, Pillow; without Pillow the whole page is inserted.
 - **The unattended claude run loads no settings files and no foreign MCP servers.** `--restricted`
   ignores the user, project and local settings, so their allow rules do not apply, and confines
   Read, Glob and Grep to the working directory and the `--add-dir` directories (material root,
