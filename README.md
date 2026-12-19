@@ -1,5 +1,9 @@
 # openstudy — an AI exam-prep tutor for any model
 
+[![cli-tools-kit compatible](https://raw.githubusercontent.com/Probst1nator/cli-tools-kit/main/assets/badge.svg)](https://github.com/Probst1nator/cli-tools-kit)
+
+Installs with [cli-tools-kit](https://github.com/Probst1nator/cli-tools-kit): `python3 main.py --install`, or pick it in the installer window.
+
 A stdlib-only launcher that starts an AI coding agent inside an exam-prep folder,
 so that folder's `CLAUDE.md` drives the study loop: open your reference sheets and
 the newest problem set, then feed you one bite-sized exercise at a time,

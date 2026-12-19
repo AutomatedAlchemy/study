@@ -12,6 +12,7 @@ import datetime
 import io
 import importlib.util
 import json
+import subprocess
 import sys
 import types
 from pathlib import Path
@@ -33,6 +34,7 @@ def _load():
 
 m = _load()
 _REAL_MIGRATE_SHORTCUTS = m._migrate_shortcuts
+_REAL_POPEN = subprocess.Popen
 
 
 @pytest.fixture(autouse=True)
@@ -981,6 +983,14 @@ def test_the_command_name_is_openstudy_for_every_engine(monkeypatch):
     for engine in m.ENGINES:
         monkeypatch.setattr(m, "ENGINE", engine)
         assert m._command_name() == "openstudy"
+
+
+def test_advertise_keeps_the_kit_protocol(monkeypatch):
+    # The probe a cli-tools-kit installer runs: JSON only, within its time limit.
+    # It starts main.py itself, so the real Popen is put back for it.
+    testing = pytest.importorskip("cli_tools_kit.testing")
+    monkeypatch.setattr(m.subprocess, "Popen", _REAL_POPEN)
+    testing.assert_advertises(str(Path(m.__file__).resolve()))
 
 
 def test_engine_flag_selects_the_engine(tmp_path, monkeypatch, capsys):
