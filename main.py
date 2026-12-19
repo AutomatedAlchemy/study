@@ -2494,8 +2494,8 @@ def _launch_quickie(data: dict, *, inline: bool, dry: bool = False) -> int:
 # ----------------------------------------------------------------------------
 # Gärtner: a maintenance session, not a study session. The user tells it in
 # chat which courses to prune (clean up), graft (merge) or repot (revise). It
-# sees every course's dossier; courses checked in the multiselect when `g` is
-# pressed are named as the focus. It shows a plan before anything that moves,
+# sees every course's dossier; courses checked in its checklist are named as the
+# focus. In the menu it is a row among the own modes (↳). It shows a plan before anything that moves,
 # deletes or merges files or changes the course list, and changes the list
 # only through --register / --unregister. Its only registry state is the effort
 # picked for it (`gaertner_effort`).
@@ -3112,7 +3112,10 @@ _ADD_SENTINEL = "__ADD__"
 _QUICKIE_SENTINEL = "__QUICKIE__"
 _BEGLEITER_SENTINEL = "__BEGLEITER__"
 _CUSTOM_SENTINEL = "__CUSTOM__"
-_SENTINELS = (_ADD_SENTINEL, _QUICKIE_SENTINEL, _BEGLEITER_SENTINEL, _CUSTOM_SENTINEL)
+_GAERTNER_SENTINEL = "__GAERTNER__"      # a built-in ↳ row: it cannot be edited, deleted or the default
+_SENTINELS = (_ADD_SENTINEL, _QUICKIE_SENTINEL, _BEGLEITER_SENTINEL, _CUSTOM_SENTINEL,
+              _GAERTNER_SENTINEL)
+_GAERTNER_LABEL = "   ↳ Gärtner — Kurse aufräumen, zusammenlegen, überarbeiten"
 # A saved mode's menu row: this prefix + its name. Never a default.
 _SAVED_PREFIX = "__MODE__:"
 
@@ -3427,9 +3430,9 @@ def _model_selection_menu(
 
 def _menu_rows(workspaces: list, saved: list = ()) -> list:
     """Begleiter, Quickie and Eigener Modus on top (as soon as there is a
-    course) with the saved modes (by name) under them, then the courses, the
-    add row."""
-    modes = ([_BEGLEITER_SENTINEL, _QUICKIE_SENTINEL, _CUSTOM_SENTINEL]
+    course) with the Gärtner and the saved modes (by name) under them, then the
+    courses, the add row."""
+    modes = ([_BEGLEITER_SENTINEL, _QUICKIE_SENTINEL, _CUSTOM_SENTINEL, _GAERTNER_SENTINEL]
              + [_SAVED_PREFIX + s for s in saved]) if workspaces else []
     return modes + workspaces + [_ADD_SENTINEL]
 
@@ -3466,7 +3469,7 @@ def _menu_loop(stdscr, data: dict, backend_from: "str | None" = None):
     default = data["default"]
     due = _due_mode(data)      # read once: a daily mode still open today goes first
     auto = (_SAVED_PREFIX + due["name"]) if due and workspaces else default
-    multi = False        # the multiselect for the Gärtner's focus: Space opens it
+    multi = False        # the multiselect for the Gärtner's focus: Space on its row opens it
     checked: list = []
     idx = rows.index(auto) if auto in rows else 0
     installed = _detect_backends()      # file checks, once per menu; again after an install
@@ -3536,6 +3539,9 @@ def _menu_loop(stdscr, data: dict, backend_from: "str | None" = None):
             elif row == _CUSTOM_SENTINEL:
                 label = "✎ Eigener Modus anlegen — der Tutor fragt, was du willst und wie es ablaufen soll"
                 base = C["tutor"]
+            elif row == _GAERTNER_SENTINEL:
+                label = _GAERTNER_LABEL
+                base = C["tutor"]
             elif _is_saved_row(row):
                 mode = _find_mode(data, row[len(_SAVED_PREFIX):])
                 label = "   ↳ " + (_mode_label(data, mode) if mode else row[len(_SAVED_PREFIX):])
@@ -3561,13 +3567,13 @@ def _menu_loop(stdscr, data: dict, backend_from: "str | None" = None):
         if multi:
             _safe_addstr(stdscr, foot, 0,
                          "↑/↓ bewegen · Leertaste = markieren · "
-                         "g = Gärtner für die markierten · Enter/Esc = zurück",
+                         "Enter = Gärtner für die markierten · Esc = zurück",
                          C["foot"])
         else:
             keys = ("↑/↓ bewegen · Enter starten · p = einmaliger Auftrag (auf Kurs: nur dieser Kurs) · "
                     "s = Modus anlegen (auf ↳: überarbeiten, d = täglich zuerst) · "
-                    "Leertaste = Gärtner-Auswahl · m = Userspace · "
-                    "b = Backend · o/O = Modell · e = Effort · d = Standard · x = löschen · g = Gärtner · q = beenden")
+                    "Leertaste auf ↳ Gärtner = Kurse markieren · m = Userspace · "
+                    "b = Backend · o/O = Modell · e = Effort · d = Standard · x = löschen · q = beenden")
             _safe_addstr(stdscr, foot, 0, keys, C["foot"])
             # The key line wraps on a normal-width terminal; the countdown goes below all of it.
             foot += (len(keys) - 1) // max(1, stdscr.getmaxyx()[1])
@@ -3606,16 +3612,14 @@ def _menu_loop(stdscr, data: dict, backend_from: "str | None" = None):
                     checked.remove(row)
                 else:
                     checked.append(row)
-            elif ch in (curses.KEY_ENTER, 10, 13, 27, ord("q")):
+            elif ch in (27, ord("q")):
                 multi = False
-            elif ch == ord("g"):
+            elif ch in (curses.KEY_ENTER, 10, 13):
                 return ("gaertner", list(checked))   # the checked courses are its focus
             continue
         if ch == ord(" "):
-            # Open the multiselect with the course under the cursor checked.
-            multi = True
-            checked = ([rows[idx]] if rows[idx] not in _SENTINELS
-                       and not _is_saved_row(rows[idx]) else [])
+            if rows[idx] == _GAERTNER_SENTINEL:
+                multi, checked = True, []
         elif ch == ord("p") and workspaces:
             row = rows[idx]
             mode = _find_mode(data, row[len(_SAVED_PREFIX):]) if _is_saved_row(row) else None
@@ -3653,8 +3657,6 @@ def _menu_loop(stdscr, data: dict, backend_from: "str | None" = None):
             idx = (idx + 1) % len(rows)
         elif ch == ord("q"):
             return ("quit", None)
-        elif ch == ord("g") and workspaces:
-            return ("gaertner", [])
         elif ch == ord("b"):
             # Cycle to the next backend. An installed one is switched to (the caller saves
             # it and re-opens the menu); a missing opencode is offered for install; a
@@ -3690,7 +3692,8 @@ def _menu_loop(stdscr, data: dict, backend_from: "str | None" = None):
                 due = _due_mode(data)
                 auto = (_SAVED_PREFIX + due["name"]) if due else default
         elif ch == ord("d"):
-            if rows[idx] not in (_ADD_SENTINEL, _CUSTOM_SENTINEL) and not _is_saved_row(rows[idx]):
+            if (rows[idx] not in (_ADD_SENTINEL, _CUSTOM_SENTINEL, _GAERTNER_SENTINEL)
+                    and not _is_saved_row(rows[idx])):
                 default = rows[idx]
                 data["default"] = default  # persisted by the caller
         elif ch in (ord("x"), curses.KEY_DC) and _is_saved_row(rows[idx]):
@@ -3722,6 +3725,8 @@ def _menu_loop(stdscr, data: dict, backend_from: "str | None" = None):
                 continue
             if rows[idx] == _CUSTOM_SENTINEL:
                 return ("mode_new", (None, None))
+            if rows[idx] == _GAERTNER_SENTINEL:
+                return ("gaertner", [])
             return ("launch", rows[idx])
 
 
@@ -3734,7 +3739,6 @@ def _menu_loop(stdscr, data: dict, backend_from: "str | None" = None):
 _TUI_SETTINGS = ("backend", "medium", "model", "effort")
 _TUI_SETTING_LABELS = {"backend": "Backend", "medium": "Userspace", "model": "Modell",
                        "effort": "Effort"}
-_TUI_GAERTNER = "\x00tui-gaertner"
 _TUI_QUIT = "\x00tui-quit"
 
 
@@ -3746,8 +3750,11 @@ def _tui_row_actions(data: dict, row: str, default) -> list:
     if row == _CUSTOM_SENTINEL:
         return [("Modus anlegen …", "mode_new"),
                 ("Einmaliger Auftrag ohne Kurs …", "once")]
-    if row == _TUI_GAERTNER:
-        return [("Kurse auswählen und Gärtner starten …", "open")]
+    if row == _GAERTNER_SENTINEL:
+        return [("Starten", "start"),
+                ("Kurse als Schwerpunkt wählen …", "gaertner"),
+                (f"Effort: {_gaertner_effort(data) or 'wie in den Einstellungen'}  ›", "effort"),
+                *ultracode]
     if row == _TUI_QUIT:
         return [("Beenden", "open")]
     if _is_saved_row(row):
@@ -3784,8 +3791,8 @@ def _tui_row_label(data: dict, row: str, progress: dict, default) -> tuple:
         return "⚡ Quickie — ein kurzes Häppchen" + _quickie_suffix(data), "quickie"
     if row == _CUSTOM_SENTINEL:
         return "✎ Eigener Modus anlegen …", "tutor"
-    if row == _TUI_GAERTNER:
-        return "Gärtner …", "path"
+    if row == _GAERTNER_SENTINEL:
+        return _GAERTNER_LABEL, "tutor"
     if row == _TUI_QUIT:
         return "Beenden", "foot"
     if _is_saved_row(row):
@@ -3905,7 +3912,7 @@ def _menu_loop_tui(stdscr, data: dict):
     def entries() -> list:
         rows = _menu_rows(workspaces, [m["name"] for m in _saved_modes(data)])
         return ([("set", s) for s in _TUI_SETTINGS] + [("row", r) for r in rows]
-                + ([("row", _TUI_GAERTNER)] if workspaces else []) + [("row", _TUI_QUIT)])
+                + [("row", _TUI_QUIT)])
 
     items = entries()
     focus = (items.index(("row", auto)) if ("row", auto) in items
@@ -3969,35 +3976,25 @@ def _menu_loop_tui(stdscr, data: dict):
         return None
 
     def gaertner_pick(checked: list):
-        """Checklist of the courses, then the two starts and the Gärtner's own effort;
+        """Checklist of the courses for the focus, then the two starts;
         returns ("gaertner", focus) or None."""
-        cur = workspaces.index(checked[0]) if checked else len(workspaces)
-        verbs = ["start"] + (["ultracode"] if ENGINE == "claude" else []) + ["effort"]
+        cur = workspaces.index(checked[0]) if checked else 0
         while True:
-            own = _gaertner_effort(data)
-            texts = {
-                "start": "▶ Gärtner starten" + (
-                    f" (Schwerpunkt: {len(checked)} Kurs{'e' if len(checked) > 1 else ''})"
-                    if checked else " (ohne Schwerpunkt)"),
-                "ultracode": "▶ Gärtner mit ultracode starten",
-                "effort": f"Effort: {own or effort + ' (wie in den Einstellungen)'}  ›"}
+            starts = ["▶ Gärtner starten" + (
+                f" (Schwerpunkt: {len(checked)} Kurs{'e' if len(checked) > 1 else ''})"
+                if checked else " (ohne Schwerpunkt)")]
+            if ENGINE == "claude":
+                starts.append("▶ Gärtner mit ultracode starten")
             labels = [("☑ " if ws in checked else "☐ ") + _course_label(data, ws) for ws in workspaces]
-            i = _tui_pick(stdscr, C, "Gärtner: Kurse markieren",
-                          labels + [texts[v] for v in verbs], cur, 2, 4)
+            i = _tui_pick(stdscr, C, "Gärtner: Kurse markieren", labels + starts, cur, 2, 4)
             if i is None:
                 return None
             cur = i
             if i < len(workspaces):
                 ws = workspaces[i]
                 checked.remove(ws) if ws in checked else checked.append(ws)
-            elif verbs[i - len(workspaces)] == "effort":
-                j = _tui_pick(stdscr, C, "Effort für den Gärtner",
-                              [f"wie in den Einstellungen ({effort})", *_EFFORTS],
-                              _EFFORTS.index(own) + 1 if own else 0, 4, 8)
-                if j is not None:        # persisted by the caller; None clears the stored pick
-                    data["gaertner_effort"] = _EFFORTS[j - 1] if j else None
             else:
-                data["_ultracode"] = verbs[i - len(workspaces)] == "ultracode"   # popped by run_menu
+                data["_ultracode"] = i > len(workspaces)     # popped by run_menu
                 return ("gaertner", list(checked))
 
     def row_action(row: str, verb: str):
@@ -4007,8 +4004,6 @@ def _menu_loop_tui(stdscr, data: dict):
         if verb == "open":
             if row == _TUI_QUIT:
                 return ("quit", None)
-            if row == _TUI_GAERTNER:
-                return gaertner_pick([])
             if row == _ADD_SENTINEL:
                 return ("add", None)
             if row == _CUSTOM_SENTINEL:
@@ -4022,6 +4017,8 @@ def _menu_loop_tui(stdscr, data: dict):
                 return ("begleiter", None)
             if row == _QUICKIE_SENTINEL:
                 return ("quickie", None)
+            if row == _GAERTNER_SENTINEL:
+                return ("gaertner", [])
             if row in workspaces:
                 return ("launch", row)
         elif verb == "add":
@@ -4046,14 +4043,21 @@ def _menu_loop_tui(stdscr, data: dict):
             if mode:
                 return ("mode_new", (_mode_course(data, mode), mode["name"]))
             return ("mode_new", (row if row in workspaces else None, None))
-        elif verb == "gaertner" and row in workspaces:
-            return gaertner_pick([row])
+        elif verb == "gaertner":
+            return gaertner_pick([row] if row in workspaces else [])
+        elif verb == "effort":
+            own = _gaertner_effort(data)
+            i = _tui_pick(stdscr, C, "Effort für den Gärtner",
+                          [f"wie in den Einstellungen ({effort})", *_EFFORTS],
+                          _EFFORTS.index(own) + 1 if own else 0, 4, 8)
+            if i is not None:            # persisted by the caller; None clears the stored pick
+                data["gaertner_effort"] = _EFFORTS[i - 1] if i else None
         elif verb in ("default", "daily"):
             if mode:
                 _set_mode_field(data, mode["name"], daily=not mode["daily"])   # persisted by the caller
                 due = _due_mode(data)
                 auto = (_SAVED_PREFIX + due["name"]) if due else default
-            elif row not in (_ADD_SENTINEL, _CUSTOM_SENTINEL, _TUI_GAERTNER, _TUI_QUIT):
+            elif row not in (_ADD_SENTINEL, _CUSTOM_SENTINEL, _GAERTNER_SENTINEL, _TUI_QUIT):
                 default = data["default"] = row                                 # persisted by the caller
         elif verb == "delete":
             if mode:
@@ -4089,7 +4093,7 @@ def _menu_loop_tui(stdscr, data: dict):
             body.append(([], None))
         section = None
         for i, (kind, val) in enumerate(items):
-            here = "set" if kind == "set" else ("more" if val in (_TUI_GAERTNER, _TUI_QUIT) else "rows")
+            here = "set" if kind == "set" else ("more" if val == _TUI_QUIT else "rows")
             if here != section:
                 if section is not None:
                     body.append(([], None))
@@ -4130,7 +4134,7 @@ def _menu_loop_tui(stdscr, data: dict):
         kind, val = items[focus]
         if kind == "set":
             what = "Enter oder → öffnet die Auswahl"
-        elif val in (_TUI_GAERTNER, _TUI_QUIT, _ADD_SENTINEL, _CUSTOM_SENTINEL):
+        elif val in (_TUI_QUIT, _ADD_SENTINEL, _CUSTOM_SENTINEL):
             what = "Enter öffnet"
         else:
             what = "Enter startet · → weitere Aktionen"
@@ -4183,10 +4187,6 @@ def _menu_loop_tui(stdscr, data: dict):
             return ("quit", None)
         elif ch in letter_settings:
             result = pick_setting(letter_settings[ch], row_y, full=ch in (ord("O"), ord("M")))
-        elif ch == ord("g") and workspaces:
-            result = gaertner_pick([])
-        elif ch == ord(" ") and workspaces:
-            result = gaertner_pick([val] if kind == "row" and val in workspaces else [])
         elif kind == "set" and ch in (curses.KEY_ENTER, 10, 13, curses.KEY_RIGHT, ord("l")):
             result = pick_setting(val, row_y)
         elif kind == "row" and ch in (curses.KEY_ENTER, 10, 13):

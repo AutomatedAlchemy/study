@@ -364,12 +364,12 @@ focus on the due mode are the same as in `_menu_loop`.
 
 ## Gärtner: maintenance by chat, plan before change
 
-`g` in the menu (and `--gaertner [PFAD…]`) routes to `_launch_gaertner`: one
+The `↳ Gärtner` row (and `--gaertner [PFAD…]`) routes to `_launch_gaertner`: one
 session at `_tutor_workdir`, same launch mechanics as the Begleiter, but no study
 brief. The user says in chat which courses to clean up, merge or revise; which
 course needs what is theirs to say, so the opening only carries every dossier,
-the exams and the focus (the courses checked in the multiselect when `g` was
-pressed, or the CLI paths) and asks. The system prompt holds the rules the
+the exams and the focus (the courses checked in the menu's checklist, or the
+CLI paths) and asks. The system prompt holds the rules the
 user chose on 2026-09-22: a plan and an OK before anything that moves, deletes
 or merges files or changes the course list; the list changes only through
 `--register` / `--unregister` (the registry file is never edited by the
@@ -377,16 +377,19 @@ session); `_archiv/` over deletion. It also tells the session which lines the
 menu parses, so a merge leaves one valid `Fortschritt:` line and resets the
 overview to `Übersicht: fehlt`.
 
-In `_menu_loop` it is a key, in `_menu_loop_tui` a menu-internal row (`_TUI_GAERTNER`);
-either way it is not in `_SENTINELS`, not a valid default, no streak. Its only registry
+In both layouts it is a row among the own modes (`_GAERTNER_SENTINEL`, first `↳` row), not a
+hotkey (owner, 2026-12-19; until then the key `g` and a row of its own at the end). It is
+built in and not a `saved_modes` entry, because it has its own system prompt and effort:
+it cannot be revised, deleted, made daily or the default, and has no streak. Its only registry
 state is `gaertner_effort` (§ Model and effort). A CLI focus path that is not registered is shown but not
 registered, because registering is itself a change that needs the plan.
 
-`_menu_loop_tui` picks the focus with a checklist (`gaertner_pick`); below the courses
-are the start, the start with ultracode (claude only) and the Gärtner's effort. The classic
+Enter on the row starts it without a focus. In `_menu_loop_tui` its `→` list also has the
+checklist for the focus (`gaertner_pick`, also behind „Gärtner für diesen Kurs“ on a course),
+the Gärtner's effort and the start with ultracode (claude only). The classic
 layout has neither of the last two; it uses the stored effort. The multiselect of the classic layout exists for the focus and is menu state only (`multi`,
-`checked` in `_menu_loop`): Space opens it with the cursor row checked, Space
-toggles, `g` returns `("gaertner", checked)`, Enter/Esc/`q` leave it. Inside
+`checked` in `_menu_loop`): Space on the Gärtner row opens it, Space
+toggles, Enter returns `("gaertner", checked)`, Esc/`q` leave it. Inside
 the mode the other keys (`d`, `x`, the switches) are ignored on purpose, and
 the sentinel rows are greyed out and unselectable. `curses.set_escdelay(25)`
 makes Esc immediate; it is wrapped in try because it is Python ≥ 3.9 only.
@@ -619,7 +622,7 @@ per-engine key `gaertner_effort` (`None` = the row's; the key stays in the dict,
 `_save_registry` keeps a stored value it does not find there). **ultracode:**
 `_START_ULTRACODE`, set by `--ultracode` or by the menu through `data["_ultracode"]`, which
 `run_menu` pops before it saves. It is not stored on purpose: the registry syncs and the
-autostart and `g` start without a question, so a stored switch would spend tokens unnoticed.
+autostart starts without a question, so a stored switch would spend tokens unnoticed.
 - The key goes into the one `--settings` JSON of `_claude_board_args`. With two `--settings`
   Claude Code reads only the last one (tested on 2.1.353), so a second flag would bring the
   hidden board connector back or drop ultracode.

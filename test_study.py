@@ -145,9 +145,9 @@ def test_registry_state_machine(tmp_path, monkeypatch):
     assert m._unregister_workspace(a) and not m._unregister_workspace(a)
     assert m._ensure_default(m._load_registry())["default"] == m._BEGLEITER_SENTINEL   # falls back
     assert m._menu_rows([a, b]) == [m._BEGLEITER_SENTINEL, m._QUICKIE_SENTINEL,
-                                    m._CUSTOM_SENTINEL, a, b, m._ADD_SENTINEL]
+                                    m._CUSTOM_SENTINEL, m._GAERTNER_SENTINEL, a, b, m._ADD_SENTINEL]
     assert m._menu_rows([a], ["Nachbereitung"]) == [
-        m._BEGLEITER_SENTINEL, m._QUICKIE_SENTINEL, m._CUSTOM_SENTINEL,
+        m._BEGLEITER_SENTINEL, m._QUICKIE_SENTINEL, m._CUSTOM_SENTINEL, m._GAERTNER_SENTINEL,
         m._SAVED_PREFIX + "Nachbereitung", a, m._ADD_SENTINEL]
     # saved modes: named, optional course, same name replaces, a rename keeps the row
     data = {"workspaces": [a]}
@@ -1986,8 +1986,13 @@ def test_mode_builder_asks_first_and_the_session_saves(tmp_path, monkeypatch, sp
     def keys(*seq):
         return m._menu_loop(MockCursesScreen(list(seq)), menu)
     assert keys(down, down, 10) == ("mode_new", (None, None))
-    assert keys(down, down, down, ord("s")) == ("mode_new", (a, "Sim"))        # the ↳ row: revise
-    assert keys(down, down, down, down, ord("s")) == ("mode_new", (a, None))   # the course row
+    assert keys(*[down] * 4, ord("s")) == ("mode_new", (a, "Sim"))        # the ↳ row: revise
+    assert keys(*[down] * 5, ord("s")) == ("mode_new", (a, None))         # the course row
+    # the Gärtner is a ↳ row: Enter starts it, Space marks its focus, `d` and `g` do nothing on it
+    assert keys(*[down] * 3, ord("d"), ord("g"), 10) == ("gaertner", [])
+    assert keys(*[down] * 3, 32, down, down, 32, 10) == ("gaertner", [a])
+    assert keys(*[down] * 3, 32, 27, ord("q")) == ("quit", None)
+    assert menu["default"] == m._BEGLEITER_SENTINEL
 
 
 
@@ -2011,23 +2016,29 @@ def test_tui_menu_gives_the_same_results_without_letter_keys(tmp_path, monkeypat
     assert keys(right, down, down, down, enter, down, down, enter) == ("gaertner", [a])
     assert keys(right, down, down, enter) == ("mode_new", (a, None))
     # the setting rows above the list open a list to pick from
-    to_backend = [up] * 7          # Begleiter, Quickie, Eigener Modus, then four settings
+    to_backend = [up] * 8          # Begleiter, Quickie, Eigener Modus, Gärtner, then four settings
     assert keys(*to_backend, enter, up, enter) == ("engine", "opencode")
     assert keys(*to_backend, enter, down, enter) == ("quit", None)   # agy is missing: a hint
     assert keys(*to_backend, down, enter, down, enter) == ("quit", None)
     assert menu["medium"] == "board"
-    # the Gärtner row: a checklist of the courses, the start at its end
-    assert keys(down, down, down, enter, up, 32, down, enter) == ("gaertner", [b])
-    assert keys(ord("g"), enter) == ("gaertner", [])           # the cursor starts on the start entry
-    assert menu["_ultracode"] is False
-    # below it: the start with ultracode, and the Gärtner's own effort (its list starts at "wie oben")
-    assert keys(ord("g"), down, enter) == ("gaertner", []) and menu["_ultracode"] is True
-    assert keys(ord("g"), down, down, enter, *[down] * 4, enter, up, up, enter) == ("gaertner", [])
-    assert menu["gaertner_effort"] == "xhigh" and "effort" not in menu
-    assert keys(ord("g"), down, down, enter, *[up] * 4, enter, up, up, enter) == ("gaertner", [])
-    assert menu["gaertner_effort"] is None and menu["_ultracode"] is False
-    assert keys(down, down, down, down, enter) == ("quit", None)
-    # the mouse: rows 9-14 are Begleiter, Quickie, Eigener Modus, a, b, add; 3-6 the settings
+    # the Gärtner is a row among the own modes: Enter starts it, there is no key for it
+    assert keys(up, enter) == ("gaertner", []) and menu["_ultracode"] is False
+    assert keys(ord("g"), enter) == ("launch", a)
+    # its → list: start, the checklist for the focus, its own effort (the list starts at
+    # "wie in den Einstellungen"), the start with ultracode
+    assert [v for _, v in m._tui_row_actions(menu, m._GAERTNER_SENTINEL, a)] == [
+        "start", "gaertner", "effort", "ultracode"]
+    assert keys(up, right, down, enter, down, 32, down, enter) == ("gaertner", [b])
+    assert keys(up, right, down, enter, 32, *[down] * 3, enter) == ("gaertner", [a])
+    assert menu["_ultracode"] is True
+    assert keys(up, right, down, down, down, enter) == ("gaertner", []) and menu["_ultracode"] is True
+    assert keys(up, right, down, down, enter, *[down] * 4, enter, enter) == ("gaertner", [])
+    assert menu["gaertner_effort"] == "xhigh" and "effort" not in menu and menu["_ultracode"] is False
+    assert keys(up, right, down, down, enter, *[up] * 4, enter) == ("quit", None)
+    assert menu["gaertner_effort"] is None
+    assert keys(up, ord("d")) == ("quit", None) and menu["default"] == a      # never the default
+    assert keys(down, down, down, enter) == ("quit", None)
+    # the mouse: rows 9-15 are Begleiter, Quickie, Eigener Modus, Gärtner, a, b, add; 3-6 the settings
     events = []
     monkeypatch.setattr(curses, "getmouse", lambda: events.pop(0))
     click = lambda y: (0, 4, y, 0, curses.BUTTON1_PRESSED)
@@ -2035,7 +2046,7 @@ def test_tui_menu_gives_the_same_results_without_letter_keys(tmp_path, monkeypat
     if getattr(curses, "BUTTON5_PRESSED", 0):
         events[:] = [wheel_down]
         assert keys(curses.KEY_MOUSE, enter) == ("launch", b)
-    events[:] = [click(13), click(13)]                   # first click moves, the second opens
+    events[:] = [click(14), click(14)]                   # first click moves, the second opens
     assert keys(curses.KEY_MOUSE, curses.KEY_MOUSE) == ("launch", b)
     events[:] = [click(3), click(3), (0, 90, 40, 0, curses.BUTTON1_PRESSED), click(9), click(9)]
     assert keys(*[curses.KEY_MOUSE] * 5) == ("begleiter", None)    # a click outside closes the list
@@ -2044,7 +2055,7 @@ def test_tui_menu_gives_the_same_results_without_letter_keys(tmp_path, monkeypat
     assert keys(right, *[down] * 4, enter) == ("launch", a) and menu["_ultracode"] is True
     monkeypatch.setattr(m, "ENGINE", "opencode")               # only Claude Code has it
     assert "ultracode" not in [v for _, v in m._tui_row_actions(menu, a, a)]
-    assert keys(ord("g"), down, enter, down, enter, up, enter) == ("gaertner", [])
+    assert keys(up, right, down, down, enter, down, enter, enter) == ("gaertner", [])
     assert menu["gaertner_effort"] == "low" and menu["_ultracode"] is False
     assert "default" in [v for _, v in m._tui_row_actions(menu, b, a)]
 

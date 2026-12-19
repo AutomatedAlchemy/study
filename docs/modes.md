@@ -83,7 +83,7 @@ the row) does the same inside that course and binds the mode to it. From the she
 `--new-mode [WORKSPACE]`.
 
 Saved modes show up as `↳ Name` rows under the mode row, with the course name when they have
-one. Enter starts one: the session gets the instruction as its `<auftrag>`, plus the time, the
+one. The first `↳` row, the [Gärtner](#gärtner), is built in. Enter starts a saved mode: the session gets the instruction as its `<auftrag>`, plus the time, the
 exams and every dossier. `→` on the row opens its other actions: „Einmal mit Zusatz starten …“
 runs it once with one added line („heute nur 20 min“), „Modus löschen“ removes it, and
 „Überarbeiten …“ starts the same interview to revise that mode: the tutor says what
@@ -128,23 +128,23 @@ registered has no pick to make and ignores it.
 ## Gärtner
 
 The Gärtner is a maintenance session, not a study session: no Häppchen, no
-tutoring. Pick the Gärtner row in the menu (or run `openstudy --gaertner`) and tell it in chat
+tutoring. It is the built-in row `↳ Gärtner` among the own modes: Enter starts it (or run `openstudy --gaertner`), and you tell it in chat
 what to do with your courses — clean one up, merge two into one, revise a
 course's `CLAUDE.md` against the current template. It gets every course's
 dossier and your upcoming exams, greets you, names up to three things it notices
 (two courses on the same subject, a long-idle course, a missing overview) and
 asks what you want to tackle. It starts at the courses' common parent folder.
 
-The Gärtner row opens a checklist of your courses: `Enter` ticks or unticks one,
-and „▶ Gärtner starten“ below them starts it. „Gärtner für diesen Kurs“ in a
-course row's `→` list opens it with that course ticked. Ticked courses are named
+„Kurse als Schwerpunkt wählen …“ in the row's `→` list opens a checklist of your courses:
+`Enter` ticks or unticks one, and „▶ Gärtner starten“ below them starts it. „Gärtner für
+diesen Kurs“ in a course row's `→` list opens it with that course ticked. Ticked courses are named
 as the focus; the others are there for comparison and change only when you say so.
 From a script, `openstudy --gaertner PFAD…` sets the focus; a path that is not
 registered is shown but not registered.
 
-Two more entries are at the end of that list. „Effort“ gives the Gärtner an effort of its
-own, which is remembered per backend; without one it uses the Effort row's. „▶ Gärtner mit
-ultracode starten“ (Claude Code only) turns on ultracode for this one start: Claude plans
+Two more entries are in the row's `→` list. „Effort“ gives the Gärtner an effort of its
+own, which is remembered per backend; without one it uses the Effort row's. „Mit
+ultracode starten“ (Claude Code only, also in the checklist) turns on ultracode for this one start: Claude plans
 workflows with many subagents, which suits work on many courses and costs far more tokens.
 It is never remembered. Workflows only read and check until you have given your OK to the
 plan. From a script: `openstudy --gaertner --effort xhigh --ultracode`.
@@ -156,6 +156,7 @@ and moves what should go into `_archiv/` inside the course instead of deleting
 it, unless you ask for deletion. After a merge it re-estimates the `Fortschritt:`
 line and sets `Übersicht: fehlt`, so the next study session builds a new overview.
 The Gärtner remembers nothing but its effort and does not count towards the Quickie streak.
+Unlike a saved mode it cannot be revised, deleted or made daily.
 
 ## Wochenvorbereitung
 
