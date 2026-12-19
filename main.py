@@ -811,7 +811,9 @@ def _backend_headless(prompt: str, workdir: str, bearer: "str | None", message: 
     it from a mode-600 file (`--mcp-config <path>`, the caller runs
     `_headless_cleanup(argv)` afterwards). `persist` False (dry-run) writes nothing: the
     file shows as a placeholder. `bearer` None is a run that writes feed cards only: it
-    gets no board server and no board tool.
+    gets no board server and no board tool. `$STUDY_ADVISOR` names a model for Claude Code's
+    advisor (`--advisor`): `--restricted` drops the user's own `advisorModel`. The cost cap
+    counts the advisor's tokens too.
 
     Any other engine is refused (`_unattended_refusal`). For opencode: its `--auto` approves every
     tool not denied, and there is no way to load only the MCP servers the run needs.
@@ -820,6 +822,9 @@ def _backend_headless(prompt: str, workdir: str, bearer: "str | None", message: 
         raise RuntimeError(_unattended_refusal())
     model = model or _select_model()
     effort_args = ["--effort", effort] if effort else []
+    advisor = os.environ.get("STUDY_ADVISOR", "").strip()
+    if advisor:
+        effort_args += ["--advisor", advisor]
     if bearer is None:
         argv = ["claude", "-p", message, *_HEADLESS_CONFINE, "--permission-mode", "dontAsk",
                 "--model", model, *effort_args, "--strict-mcp-config", "--append-system-prompt", prompt,

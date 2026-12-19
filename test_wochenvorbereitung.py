@@ -528,6 +528,20 @@ def test_headless_argv_claude_and_opencode(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("bearer", ["BEARERX", None])
+def test_headless_advisor_only_when_the_variable_names_a_model(monkeypatch, tmp_path, bearer):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    monkeypatch.setattr(m, "ENGINE", "claude")
+    for value, want in ((None, False), (" ", False), ("opus", True)):
+        monkeypatch.delenv("STUDY_ADVISOR", raising=False)
+        if value is not None:
+            monkeypatch.setenv("STUDY_ADVISOR", value)
+        argv, _ = m._backend_headless("PROMPT", "/w", bearer, "MSG", model="sonnet", persist=False)
+        assert ("--advisor" in argv) is want
+        if want:
+            assert argv[argv.index("--advisor") + 1] == value
+
+
+@pytest.mark.parametrize("bearer", ["BEARERX", None])
 def test_headless_claude_ignores_settings_files_and_foreign_mcp_servers(monkeypatch, tmp_path, bearer):
     """Allow rules from the user's or the project's settings must not reach the run, and the
     file tools stay in the working directory and the --add-dir directories (--restricted).
