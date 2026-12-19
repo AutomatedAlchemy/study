@@ -161,19 +161,15 @@ Unlike a saved mode it cannot be revised, deleted or made daily.
 ## Wochenvorbereitung
 
 `openstudy --engine claude --wochenvorbereitung {woche,morgen,beginn,abend}` prepares the appointment tabs of
-the week on the Tutor Board without supervision. Timers call it on
-a machine that reaches the board and the course folders; the menu's row „Nachtjobs“ shows the runs
-and switches them, see below. Unit templates are in
-`templates/systemd/`; copy and enable them yourself, there is no installer for them.
-When a feed job imports the cards, let it start the `woche` and `morgen` services
-(`systemctl --user start study-wochenvorbereitung-morgen.service`) before its import and
-leave those two timers off. Then the cards of the day reach the feed before the first
-appointment. The author's feed does this at 05:00.
+the week on the Tutor Board without supervision. One machine
+that reaches the board and the course folders runs it, on the times set in the menu; the menu's row
+„Nachtjobs“ shows the runs and switches them. Set that machine up with `openstudy --jobs-install`,
+see „Schedule“ below.
 
 | Phase | When | What |
 |---|---|---|
-| `woche` | Saturday 07:00 | Build a tab for every appointment of the coming week (Mon to Fri) |
-| `morgen` | daily 05:30 | Today's appointments: new files in the material folder? Then extend the tab. On a day without appointments: one Wiederholungs-Tab, see below |
+| `woche` | Saturday 05:00 | Build a tab for every appointment of the coming week (Mon to Fri) |
+| `morgen` | daily 05:00, after `woche` | Today's appointments: new files in the material folder? Then extend the tab. On a day without appointments: one Wiederholungs-Tab, see below |
 | `beginn` | Mon to Fri, every 5 minutes | Appointments that began 5 to 20 minutes ago: check at +5, +10, +15, close at +20 |
 | `abend` | daily 20:15 | Nachbereitung: for each appointment of today that has ended, append what was covered and 4 to 6 questions to its tab |
 
@@ -182,14 +178,32 @@ the four phases with their last run, and under each one its extras and steps. `E
 row on or off, and the change is saved at once. On the command line:
 `--set-wochenvorbereitung job:abend off`, `--set-wochenvorbereitung schritt:<name> off`.
 
-- Everything without a switch is on. The timers keep running; a phase that is off ends at once
-  without a run. `--termin ID` runs anyway.
+- Everything without a switch is on. A phase that is off does not run. `--termin ID` runs anyway.
 - The commands of the steps are shown by name only and cannot be changed in the menu.
 - The machine that runs the jobs writes one file per phase to `<state_dir>/jobs/`. Sync `state_dir`
   and the registry, and the page works on your other machines too. A switch set there counts
   once it has synced.
 - „überfällig“ means no report for 30 hours (`woche`: 7.5 days), „abgebrochen“ that a run never
   reported its end. `beginn` runs every five minutes and reports a check without work once a day.
+
+**Schedule:** `openstudy --jobs-install` makes the machine you run it on the runner and adds one cron
+line, which calls `--jobs-tick` every five minutes. `--jobs-remove` ends that.
+
+- The page then has a row „Uhrzeit“ under `woche`, `morgen` and `abend`; `Enter` asks for the new
+  time. On the command line: `--set-wochenvorbereitung zeit:abend 19:30`. `beginn` follows the
+  appointments and has no time.
+- Phases run one after the other, never two at once. One that could not start on time starts later
+  on the same day, also when you switch it on after its time. A failed one is not repeated that day.
+- The head of the page says „Taktgeber … läuft“, or „steht“ when the runner has not reported for
+  90 minutes. Its log is `~/.local/state/study/jobs.log`.
+- Settings for the runs alone, such as `STUDY_ADVISOR`, go into `~/.config/study/engine.env`
+  (KEY=VALUE lines).
+- A job that needs the results, such as a feed that imports the cards, calls
+  `--jobs-warten woche morgen` first. It returns when both are over for today; exit 1 means that one
+  failed or that the schedule does not run. It waits up to 4 hours per phase and not for a start
+  that is further away.
+- `templates/systemd/` has timers for the same phases if you prefer them. Use one of the two: with
+  both, the phases run twice.
 
 A file counts as new when its `file_history` timestamp in the material folder's
 `METADATA.md` is later than the stored one. When nothing is new, no model runs. When the

@@ -91,6 +91,7 @@ if "--advertise" in sys.argv:
 
 import argparse
 import copy
+import platform
 import re
 import shlex
 import shutil
@@ -3814,11 +3815,11 @@ def _jobs_config(data: dict) -> "tuple[wv.Config | None, str]":
         return None, f"Konfiguration fehlerhaft: {exc}"
 
 
-def _jobs_switch(data: dict, key: str, on: bool) -> None:
-    """Write one switch of the jobs page at once, on top of what the registry holds now, and bring the
-    menu's copy up to date."""
+def _jobs_switch(data: dict, key: str, value: "bool | str") -> None:
+    """Write one switch or time of the jobs page at once, on top of what the registry holds now, and bring
+    the menu's copy up to date."""
     fresh = _load_registry()
-    wv.set_value(fresh, key, "on" if on else "off")
+    wv.set_value(fresh, key, value if isinstance(value, str) else "on" if value else "off")
     _save_registry(fresh)
     data[wv.REGISTRY_KEY] = fresh[wv.REGISTRY_KEY]
     data["_wv_loaded"] = copy.deepcopy(fresh[wv.REGISTRY_KEY])
@@ -3826,7 +3827,7 @@ def _jobs_switch(data: dict, key: str, on: bool) -> None:
 
 def _jobs_page(stdscr, C, data: dict) -> str:
     """The jobs page: the jobs with their last run, their extras and steps; Enter switches a row on or
-    off. Returns a hint for the menu when there is nothing to show."""
+    off, or asks for the new time. Returns a hint for the menu when there is nothing to show."""
     cur = 0
     while True:
         cfg, why = _jobs_config(data)
@@ -3834,13 +3835,21 @@ def _jobs_page(stdscr, C, data: dict) -> str:
             return f"Nachtjobs: {why}. Einrichtung: docs/modes.md, Abschnitt Wochenvorbereitung."
         now = _wv_now()
         rows = nachtjobs.page(cfg, now)
-        i = _tui_pick(stdscr, C, f"Nachtjobs · {nachtjobs.runner(cfg, now)} · Enter = an/aus",
+        i = _tui_pick(stdscr, C, f"Nachtjobs · {nachtjobs.runner(cfg, now)} · Enter = ändern",
                       nachtjobs.lines(rows), cur, 1, 2)
         if i is None:
             return ""
         cur = i
+        key, on, _ = rows[i]
+        value: "bool | str | None" = not on
+        if on is None:
+            phase = key.partition(":")[2]
+            value = _text_input(stdscr, C, f"{nachtjobs.JOBS[phase][0]} · Uhrzeit", "Start um HH:MM",
+                                cfg.zeiten[phase], "Enter = speichern · Esc = zurück")
+            if value is None:
+                continue
         try:
-            _jobs_switch(data, rows[i][0], not rows[i][1])
+            _jobs_switch(data, key, value)
         except (wv.ConfigError, OSError) as exc:
             return f"Nicht gespeichert: {exc}"
 
@@ -5011,6 +5020,103 @@ def _wv_muster_cards(cfg: "wv.Config", now: datetime, feed: str, dry_run: bool,
     return failed
 
 
+def _jobs_folder() -> Path:
+    return Path(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")) / "study"
+
+
+def _jobs_runtime_dir() -> Path:
+    """$XDG_RUNTIME_DIR, which cron does not set."""
+    path = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+    return path if path.is_dir() else _jobs_folder()
+
+
+def _jobs_lock() -> Path:
+    """The lock of all phases; templates/systemd uses the same file."""
+    return _jobs_runtime_dir() / "study-wochenvorbereitung.lock"
+
+
+def _jobs_load() -> "wv.Config":
+    cfg, why = _jobs_config(_load_registry())
+    if cfg is None:
+        raise wv.ConfigError(why)
+    return cfg
+
+
+def _jobs_env() -> dict:
+    """The environment of a phase started from cron: the launch environment, the runtime directory and the
+    settings of ~/.config/study/engine.env (KEY=VALUE lines, as the systemd units read it)."""
+    env = {**_launch_env(), "XDG_RUNTIME_DIR": str(_jobs_runtime_dir())}
+    env.setdefault("LANG", "C.UTF-8")
+    if "/usr/local/bin" not in env.get("PATH", "").split(os.pathsep):       # cron's PATH is /usr/bin:/bin
+        env["PATH"] = env.get("PATH", "/usr/bin:/bin") + os.pathsep + "/usr/local/bin"
+    try:
+        lines = Path(os.path.expanduser("~/.config/study/engine.env")).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        key, sep, value = line.strip().partition("=")
+        if sep and not key.startswith("#"):
+            env[key.strip()] = value.strip().strip("\"'")
+    return env
+
+
+def _jobs_run(phase: str, lock) -> int:
+    argv = ["nice", "-n", "10", sys.executable, os.path.abspath(__file__), "--engine", "claude",
+            "--wochenvorbereitung", phase]
+    if phase != "beginn":
+        print(f"{_wv_now().isoformat(timespec='seconds')} {phase}: Start", flush=True)
+    rc = nachtjobs.run_phase(argv, _jobs_env(), lock)
+    if phase != "beginn" or rc:
+        print(f"{_wv_now().isoformat(timespec='seconds')} {phase}: Ende, Exit {rc}", flush=True)
+    return rc
+
+
+def _cron_installer():
+    try:
+        from cli_tools_kit import CronInstaller  # type: ignore
+    except ImportError:
+        return None
+    return CronInstaller("openstudy-jobs")
+
+
+def _jobs_install(remove: bool) -> int:
+    """Make this host the runner of the own schedule (registry and cron line), or end that."""
+    data = _load_registry()
+    cfg, why = _jobs_config(data)
+    if cfg is None:
+        print(f"Nachtjobs: {why}", file=sys.stderr)
+        return 1
+    cron, section, me = _cron_installer(), data[wv.REGISTRY_KEY], nachtjobs.machine_id()
+    if remove:
+        if cfg.runner.get("id") == me:
+            section.pop("runner")
+            _save_registry(data)
+        if cron is None:
+            print("cli_tools_kit fehlt: die Zeile mit --jobs-tick über `crontab -e` entfernen.")
+            return 1
+        cron.remove()
+        return 0
+    folder, now = _jobs_folder(), _wv_now()
+    folder.mkdir(parents=True, exist_ok=True)
+    slots = nachtjobs.Slots(folder)
+    for phase in wv.DEFAULT_TIMES:          # what was due earlier today ran under the timers
+        at = nachtjobs.scheduled(cfg, phase, now.date())
+        if at is not None and at <= now and slots.get(phase, now.date()) is None:
+            slots.set(phase, now.date(), "ok")
+    if cfg.runner and cfg.runner.get("id") != me:
+        print(f"Bisheriger Taktgeber {cfg.runner.get('name')} startet ab jetzt nichts mehr.")
+    section["runner"] = {"id": me, "name": platform.node()}
+    _save_registry(data)
+    line = nachtjobs.cron_line(shutil.which("python3", path="/usr/bin:/bin") or sys.executable,
+                               os.path.abspath(__file__), str(folder / "jobs.log"))
+    print("Die systemd-Timer study-wochenvorbereitung-* müssen aus sein, sonst laufen die Jobs doppelt.")
+    if cron is None:
+        print(f"cli_tools_kit fehlt. Diese Zeile mit `crontab -e` eintragen:\n{line}")
+        return 1
+    cron.install([line])
+    return 0
+
+
 def _wochenvorbereitung_main(args) -> int:
     """One run of a phase, with its status file for the jobs page (nachtjobs.py)."""
     report = nachtjobs.Report(args.wochenvorbereitung)
@@ -5292,10 +5398,20 @@ def _main() -> int:
                         dest="set_wochenvorbereitung", default=None,
                         help="set a wochenvorbereitung registry value (material_root, timetable, "
                              "state_dir, env_file, engine, model, skip, extras, exceptions, "
-                             "termin:<Titel>, job:<phase>, schritt:<name>); VALUE `none` removes it")
+                             "termin:<Titel>, job:<phase>, schritt:<name>, zeit:<phase>); VALUE `none` removes it")
     parser.add_argument("--jobs", action="store_true",
                         help="print the night jobs with their switches and last runs (the menu's Nachtjobs "
                              "page); switch one with --set-wochenvorbereitung job:<phase> on|off")
+    parser.add_argument("--jobs-tick", action="store_true",
+                        help="start the night jobs that are due; run by cron every five minutes on the host "
+                             "set with --jobs-install, does nothing anywhere else")
+    parser.add_argument("--jobs-install", action="store_true",
+                        help="make this host run the night jobs on the times of the Nachtjobs page (cron line)")
+    parser.add_argument("--jobs-remove", action="store_true",
+                        help="end that on this host and remove the cron line")
+    parser.add_argument("--jobs-warten", nargs="+", metavar="PHASE", choices=tuple(wv.DEFAULT_TIMES),
+                        help="wait until today's runs of these phases are over (for a job that needs their "
+                             "results); exit 1 when one failed or the schedule does not run")
     parser.add_argument("--mode-done", metavar="NAME", dest="mode_done", default=None,
                         help="report a saved daily mode as done for today; the menu then "
                              "starts the normal default again until tomorrow. Run by the "
@@ -5334,6 +5450,16 @@ def _main() -> int:
             return 1
         _save_registry(data)
         return 0
+    if args.jobs_install or args.jobs_remove:
+        return _jobs_install(args.jobs_remove)
+    if args.jobs_tick or args.jobs_warten:
+        try:
+            if args.jobs_tick:
+                return nachtjobs.tick(_jobs_load, _jobs_folder(), _jobs_lock(), _jobs_run, _wv_now)
+            return nachtjobs.wait(_jobs_load, args.jobs_warten, _jobs_folder(), _jobs_lock(), _wv_now)
+        except wv.ConfigError as exc:
+            print(f"Nachtjobs: {exc}", file=sys.stderr)
+            return 1
     if args.jobs:
         cfg, why = _jobs_config(_load_registry())
         if cfg is None:

@@ -74,6 +74,8 @@ class Config:
     muster: bool = False              # morning run writes cards on new Belege of each course's fehlermuster.md
     schritte: list = field(default_factory=list)   # morning run: feedkit steps before its own work (Step)
     aus: frozenset = frozenset()      # phases switched off (registry `jobs`)
+    zeiten: dict = field(default_factory=dict)    # phase: "HH:MM" of the own schedule (registry `jobs`)
+    runner: dict = field(default_factory=dict)    # host of the own schedule: `id`, `name`; empty = timers start the phases
 
     def entry_for(self, title: str) -> "Entry | None":
         return self.entries.get(title.casefold())
@@ -121,6 +123,24 @@ def parse_steps(raw) -> list:
         out.append(Step(name, list(cmd), t, st.get("zaehlt") not in (None, "") and _flag(st["zaehlt"]),
                         _flag(st.get("an", True))))
     return out
+
+
+# When the own schedule (`--jobs-tick`) starts a phase; `beginn` follows the appointments and has no time.
+DEFAULT_TIMES = {"woche": "05:00", "morgen": "05:00", "abend": "20:15"}
+
+
+def clock(value) -> str:
+    """`value` as HH:MM; raises ConfigError for anything that is no time of day."""
+    m = re.fullmatch(r"([01]?\d|2[0-3])[:.]([0-5]\d)", str(value).strip())
+    if not m:
+        raise ConfigError(f"„{value}“ ist keine Uhrzeit (HH:MM).")
+    return f"{int(m[1]):02d}:{m[2]}"
+
+
+def phase_times(raw) -> dict:
+    """The start times from the registry object `jobs`, with the defaults filled in."""
+    raw = raw or {}
+    return {p: clock((raw.get(p) or {}).get("zeit") or t) for p, t in DEFAULT_TIMES.items()}
 
 
 def phases_off(raw) -> frozenset:
@@ -211,7 +231,8 @@ def load_config(registry: dict) -> Config:
         slots=list(slots_raw), vorschau=_flag(raw.get("vorschau", True)),
         frei=_flag(raw.get("frei", False)), spiele=_flag(raw.get("spiele", False)),
         muster=_flag(raw.get("muster", False)), schritte=parse_steps(raw.get("schritte")),
-        aus=phases_off(raw.get("jobs")),
+        aus=phases_off(raw.get("jobs")), zeiten=phase_times(raw.get("jobs")),
+        runner=raw["runner"] if isinstance(raw.get("runner"), dict) else {},
         feedkit=Path(ex(raw["feedkit"])) if raw.get("feedkit") else None, cache_dir=Path(ex(cache)))
 
 
@@ -224,10 +245,17 @@ def set_value(registry: dict, key: str, value: str, path_fn=lambda p: p) -> str:
     """Setter behind --set-wochenvorbereitung KEY VALUE; changes `registry` in place.
 
     Keys: the scalar keys above (`vorschau`, `frei`, `spiele`, `muster`: on/off); `skip` (comma list); `extras` /
-    `exceptions` / `slots` / `schritte` (JSON list); `job:<Phase>` and `schritt:<Name>` (on/off); `termin:<Titel>` with VALUE `course;material;board;feed[;feedkit-key]`; `none` as VALUE
+    `exceptions` / `slots` / `schritte` (JSON list); `job:<Phase>` and `schritt:<Name>` (on/off); `zeit:<Phase>` (HH:MM); `termin:<Titel>` with VALUE `course;material;board;feed[;feedkit-key]`; `none` as VALUE
     removes the key. Returns a one-line confirmation. Raises ConfigError."""
     section = registry.setdefault(REGISTRY_KEY, {})
     kind, _, name = key.partition(":")
+    if kind == "zeit":
+        if name not in DEFAULT_TIMES:
+            raise ConfigError(f"Keine Uhrzeit für „{name}“. Erlaubt: {', '.join(DEFAULT_TIMES)}")
+        phases_off(section.get("jobs"))
+        at = clock(DEFAULT_TIMES[name] if value.strip().lower() == "none" else value)
+        section["jobs"] = {**(section.get("jobs") or {}), name: {**(section.get("jobs") or {}).get(name, {}), "zeit": at}}
+        return f"{key} {at}"
     if kind in ("job", "schritt"):
         on = _flag(value)
         if kind == "job":
@@ -278,7 +306,7 @@ def set_value(registry: dict, key: str, value: str, path_fn=lambda p: p) -> str:
     else:
         raise ConfigError(f"Unbekannter Schlüssel „{key}“. Erlaubt: "
                           + ", ".join(_SCALAR_KEYS + ("skip", "extras", "exceptions", "slots", "schritte", "job:<Phase>",
-                                                     "schritt:<Name>", "termin:<Titel>")))
+                                                     "schritt:<Name>", "zeit:<Phase>", "termin:<Titel>")))
     return f"{key} gesetzt"
 
 

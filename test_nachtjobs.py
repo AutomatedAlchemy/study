@@ -2,7 +2,10 @@
 import collections
 import curses
 import json
+import os
+import subprocess
 import sys
+import time
 from datetime import datetime, timedelta
 
 import pytest
@@ -169,3 +172,187 @@ def test_the_page_switches_from_both_menus(env, monkeypatch, loop):
 def test_the_page_without_a_setup_gives_a_hint(tmp_path, monkeypatch):
     monkeypatch.setenv("STUDY_REGISTRY", str(tmp_path / "registry.json"))
     assert "nicht eingerichtet" in m._jobs_page(None, None, {})
+
+
+# ---- the own schedule ------------------------------------------------------
+SAT, SUN = datetime(2026, 12, 19), datetime(2026, 12, 20)
+
+
+def at(day, hour, minute=0):
+    return day.replace(hour=hour, minute=minute)
+
+
+def world(tmp_path, jobs=None, me=True):
+    """A config whose runner is this host, and the arguments of tick/wait."""
+    section = registry(tmp_path, jobs=jobs or {}, state_dir=str(tmp_path / "state"), runner={
+        "id": nachtjobs.machine_id() if me else "other", "name": "pc"})[wv.REGISTRY_KEY]
+    return (lambda: wv.load_config({wv.REGISTRY_KEY: section})), section, tmp_path / "local", tmp_path / "lock"
+
+
+def ticks(load, folder, lock, now, rc=0):
+    ran = []
+    nachtjobs.tick(load, folder, lock, lambda phase, fh: ran.append(phase) or rc, lambda: now)
+    return ran
+
+
+def test_a_tick_starts_what_is_due_once_a_day_and_in_order(tmp_path):
+    load, _, folder, lock = world(tmp_path)
+    assert ticks(load, folder, lock, at(SAT, 4, 55)) == []
+    assert ticks(load, folder, lock, at(SAT, 5)) == ["woche", "morgen"]
+    assert ticks(load, folder, lock, at(SAT, 5, 5)) == []
+    assert ticks(load, folder, lock, at(SUN, 5), rc=1) == ["morgen"]
+    assert ticks(load, folder, lock, at(SUN, 5, 5)) == []             # a failed run is not repeated
+    assert ticks(load, folder, lock, at(SUN, 23)) == ["abend"]        # caught up on the same day
+    assert ticks(load, folder, lock, at(SUN + timedelta(days=1), 4)) == []
+    assert ticks(load, folder, lock, at(SUN + timedelta(days=1), 8)) == ["morgen", "beginn"]
+
+
+def test_times_switches_and_the_runner_decide(tmp_path):
+    load, section, folder, lock = world(tmp_path, {"abend": {"zeit": "18:00"}, "morgen": {"an": False}})
+    assert ticks(load, folder, lock, at(SUN, 18)) == ["abend"]
+    section["runner"]["id"] = "other"
+    assert ticks(load, folder, lock, at(SUN + timedelta(days=1), 19)) == []
+
+
+def test_a_busy_lock_leaves_the_start_due(tmp_path):
+    load, _, folder, lock = world(tmp_path)
+    with nachtjobs.take_lock(lock):
+        assert ticks(load, folder, lock, at(SUN, 5)) == []
+    assert ticks(load, folder, lock, at(SUN, 5, 5)) == ["morgen"]
+
+
+def test_a_switch_counts_until_the_phase_starts(tmp_path):
+    load, section, folder, lock = world(tmp_path)
+    ran = []
+
+    def phase_run(phase, fh):
+        ran.append(phase)
+        section["jobs"] = {"morgen": {"an": False}}
+        return 0
+    nachtjobs.tick(load, folder, lock, phase_run, lambda: at(SAT, 5))
+    assert ran == ["woche"]
+
+
+def test_the_timeout_ends_the_whole_group_and_the_child_holds_the_lock(tmp_path):
+    lock_path, mark = tmp_path / "lock", tmp_path / "mark"
+    lock = nachtjobs.take_lock(lock_path)
+    argv = ["timeout", "9", "sh", "-c", f"(sleep 1; touch {mark}) & wait"]
+    assert nachtjobs.run_phase(argv, dict(os.environ), lock, timeout=0.3) == 124
+    proc = subprocess.Popen(["sleep", "1"], pass_fds=[lock.fileno()])
+    lock.close()
+    assert nachtjobs.take_lock(lock_path) is None
+    proc.wait()
+    nachtjobs.take_lock(lock_path).close()
+    time.sleep(0.3)
+    assert not mark.exists()
+
+
+def waiting(load, phases, folder, lock, start, events=()):
+    """Run `wait` on a fake clock; `events` are (minute, action)."""
+    said, state, todo = [], {"now": start}, list(events)
+
+    def sleep(seconds):
+        state["now"] += timedelta(seconds=seconds)
+        while todo and state["now"] >= start + timedelta(minutes=todo[0][0]):
+            todo.pop(0)[1]()
+    return nachtjobs.wait(load, phases, folder, lock, lambda: state["now"], sleep, said.append), said
+
+
+def test_wait_outlasts_the_start_and_reports_the_result(tmp_path):
+    load, section, folder, lock = world(tmp_path)
+    slots, held = nachtjobs.Slots(folder), []
+
+    def begin():
+        held.append(nachtjobs.take_lock(lock))
+        slots.set("morgen", SUN.date(), "laeuft")
+
+    def end(status):
+        slots.set("morgen", SUN.date(), status)
+        held.pop().close()
+    assert waiting(load, ["woche", "morgen"], folder, lock, at(SUN, 5), [(1, begin), (50, lambda: end("ok"))]) == \
+        (0, ["woche: heute nicht geplant", "morgen: fertig"])
+    slots.set("morgen", SAT.date(), "ok")
+    section["jobs"] = {"morgen": {"zeit": "05:30"}}          # a start still ahead is waited for
+    assert waiting(load, ["morgen"], folder, lock, at(SUN, 5), [(1, begin), (9, lambda: end("fehler"))]) == \
+        (1, ["morgen: gescheitert"])
+
+
+def test_wait_never_hangs(tmp_path):
+    load, section, folder, lock = world(tmp_path)
+    assert waiting(load, ["morgen"], folder, lock, at(SUN, 5)) == (1, ["morgen: der Taktgeber läuft nicht"])
+    assert waiting(load, ["abend"], folder, lock, at(SUN, 5)) == (0, ["abend: erst um 20:15 geplant, nicht gewartet"])
+    nachtjobs.Slots(folder).set("morgen", SUN.date(), "laeuft")
+    assert waiting(load, ["morgen"], folder, lock, at(SUN, 5)) == (1, ["morgen: abgebrochen"])
+    with nachtjobs.take_lock(lock):
+        assert waiting(load, ["morgen"], folder, lock, at(SUN, 5))[0] == 1
+    section["jobs"] = {"woche": {"an": False}}
+    assert waiting(load, ["woche"], folder, lock, at(SAT, 5)) == (0, ["woche: heute nicht geplant"])
+    section["runner"] = {}
+    assert waiting(load, ["morgen"], folder, lock, at(SUN, 5))[0] == 1
+
+
+def test_the_page_shows_times_and_a_dead_schedule(tmp_path):
+    load, section, folder, lock = world(tmp_path, {"abend": {"zeit": "19:30"}})
+    now = at(SUN, 12)
+    assert nachtjobs.runner(load(), now) == "Taktgeber pc: noch nicht gemeldet"
+    nachtjobs.beat(load(), now)
+    assert nachtjobs.runner(load(), now) == "Taktgeber pc: läuft"
+    assert "Taktgeber steht" not in nachtjobs.summary(load(), now)
+    assert "Taktgeber steht" in nachtjobs.summary(load(), now + timedelta(hours=2))
+    rows = {key: (on, text) for key, on, text in nachtjobs.page(load(), now)}
+    assert rows["zeit:abend"] == (None, "    Uhrzeit 19:30 ändern …") and "täglich 19:30" in rows["job:abend"][1]
+    assert "zeit:beginn" not in rows
+    section["runner"] = {}
+    assert not any(key.startswith("zeit:") for key, _, _ in nachtjobs.page(load(), now))
+
+
+def test_a_time_is_checked_and_set_from_the_page(env, monkeypatch):
+    setup(env, runner={"id": nachtjobs.machine_id(), "name": "pc"}, jobs={"abend": {"an": False}})
+    monkeypatch.setattr(m, "_text_input", lambda *a, **k: "7.30")
+    picks = iter([next(i for i, r in enumerate(nachtjobs.page(m._jobs_load(), m._wv_now())) if r[0] == "zeit:abend"), None])
+    monkeypatch.setattr(m, "_tui_pick", lambda *a, **k: next(picks))
+    assert m._jobs_page(None, None, m._load_registry()) == ""
+    assert section(env)["jobs"] == {"abend": {"an": False, "zeit": "07:30"}}
+    assert run(monkeypatch, "--set-wochenvorbereitung", "zeit:abend", "25:00") == 1
+    assert run(monkeypatch, "--set-wochenvorbereitung", "zeit:beginn", "08:00") == 1
+
+
+def test_install_sets_the_runner_and_skips_what_ran_today(env, tmp_path, monkeypatch, capsys):
+    setup(env)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("STUDY_WV_NOW", "2026-12-20T14:00:00")
+    lines = []
+
+    class Cron:
+        def install(self, new):
+            lines[:] = new
+
+        def remove(self):
+            lines.clear()
+    monkeypatch.setattr(m, "_cron_installer", Cron)
+    assert run(monkeypatch, "--jobs-install") == 0
+    assert section(env)["runner"]["id"] == nachtjobs.machine_id()
+    assert lines[0].startswith("*/5 * * * * umask 077; ") and "--jobs-tick >>" in lines[0]
+    started = []
+    monkeypatch.setattr(m, "_jobs_run", lambda phase, lock: started.append(phase) or 0)
+    assert run(monkeypatch, "--jobs-tick") == 0 and started == []
+    monkeypatch.setenv("STUDY_WV_NOW", "2026-12-20T20:15:00")
+    assert run(monkeypatch, "--jobs-tick") == 0 and started == ["abend"]
+    assert run(monkeypatch, "--jobs-remove") == 0
+    assert "runner" not in section(env) and lines == []
+    monkeypatch.setattr(m, "_cron_installer", lambda: None)
+    capsys.readouterr()
+    assert run(monkeypatch, "--jobs-install") == 1 and "crontab -e" in capsys.readouterr().out
+
+
+def test_a_phase_from_cron_gets_the_engine_settings(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    conf = tmp_path / ".config" / "study"
+    conf.mkdir(parents=True)
+    (conf / "engine.env").write_text('# note\nSTUDY_ADVISOR="some-model"\n', encoding="utf-8")
+    (tmp_path / ".local" / "bin").mkdir(parents=True)
+    env_ = m._jobs_env()
+    assert env_["STUDY_ADVISOR"] == "some-model" and env_["XDG_RUNTIME_DIR"]
+    assert str(tmp_path / ".local" / "bin") in env_["PATH"].split(os.pathsep)
+    assert "/usr/local/bin" in env_["PATH"].split(os.pathsep)

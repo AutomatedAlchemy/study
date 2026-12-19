@@ -6,8 +6,8 @@ archived). One `main.py`, one command: `openstudy`. `ENGINE` (`claude` | `openco
 `gemini`) changes only `_backend_launch`, `_opening_args`, the subagent sentence in
 `_prompt_common`, `_launch_env` and which `engines.<engine>` settings apply.
 `_command_name()` is always `openstudy`. `studyclaude` and `studygemini` are retired
-commands (`_RETIRED_ENTRIES`); `--engine X` stays as a flag for scripts and the systemd
-units, which call `main.py --engine claude --wochenvorbereitung ...`.
+commands (`_RETIRED_ENTRIES`); `--engine X` stays as a flag for scripts, the job
+schedule and the systemd units, which call `main.py --engine claude --wochenvorbereitung ...`.
 
 **Backend choice.** `_initial_engine` takes, first match wins: `STUDY_ENGINE` (the
 `--engine` flag overrides it later and sets `_CLI_ENGINE`), the saved choice (top-level
@@ -370,6 +370,13 @@ and a second writer would cause conflict files. A switch is saved at once on a f
 it (`_wv_loaded`), so a menu left open does not undo a switch set on another host. A missing
 switch means on. The commands in `schritte` are not editable in the menu (owner, 2026-12-20).
 
+**Own schedule (`nachtjobs.tick`, `--jobs-tick` from one cron line):** it runs only on the host whose
+`machine_id()` is in the registry (`runner`, set by `--jobs-install`). All phases share one lock, the file
+the systemd units use: a run selects its board on the shared link, so two runs at once could write to each
+other's board. The child inherits the lock. What ran today is in a local file (`Slots`), not in the synced
+status. `--jobs-warten` asks for today's slot, not for a process, because the waiting job may begin in the
+same minute as the tick.
+
 ## Gärtner: maintenance by chat, plan before change
 
 The `↳ Gärtner` row (and `--gaertner [PFAD…]`) routes to `_launch_gaertner`: one
@@ -685,10 +692,10 @@ build may still carry a model this one does not know, and that value falls back 
 | `board_wait.py` | waits on the board's own wait URL for opencode and agy sessions; stdlib |
 | `opencode_shell_guard.sh` | read by bash (BASH_ENV) before each shell command of an opencode session: freezes PATH, CDPATH and the variables that load code |
 | `wochenvorbereitung.py` | Wochenvorbereitung logic (config, timetable, state, phases, prompt, result schema, cards, tool lists); pure, stdlib |
-| `nachtjobs.py` | the jobs page: status file per phase, its texts and rows; pure, stdlib |
-| `templates/systemd/*` | timer and service templates for the four phases; not installed by the launcher |
+| `nachtjobs.py` | the jobs page (status file per phase, texts, rows) and the own schedule (tick, wait, lock); stdlib |
+| `templates/systemd/*` | timer and service templates for the four phases, the alternative to `--jobs-install`; not installed by the launcher |
 | `test_wochenvorbereitung.py` | offline tests for that mode |
-| `test_nachtjobs.py` | offline tests for the switches, the status files and the jobs page |
+| `test_nachtjobs.py` | offline tests for the switches, the status files, the jobs page and the schedule |
 | `test_studyclaude.py` | offline tests — behaviour only, no network, no launch |
 | `requirements.txt` | empty by design; stdlib only |
 
@@ -815,8 +822,7 @@ without a person. Invariants:
   the plans read that pick. Log lines `schritt <name>: ...`. Only a step with `zaehlt` (job.py) adds to `failed`; a
   missing program is skipped. Not with `--termin`; `--dry-run` prints the command lines. The morgen unit has
   `TimeoutStartSec=14400` for them.
-- Not built yet: the evening job reading `woche-<KW>.json`, PDF text cache, and a schedule of its own (times set in the
-  menu, one cron line instead of the timers; decided 2026-12-20).
+- Not built yet: the evening job reading `woche-<KW>.json`, PDF text cache.
 
 ## Gotchas
 

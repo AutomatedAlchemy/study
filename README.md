@@ -246,7 +246,8 @@ itself.
 | `openstudy --quickie` | One short, winnable Häppchen (about 5 min); counts a daily streak |
 | `openstudy --gaertner [PFAD…]` | Gärtner: a maintenance session, no studying. You tell it in chat which courses to clean up, merge or revise; the paths are its focus |
 | `openstudy --gaertner --effort xhigh --ultracode` | The same with an effort for this start only and ultracode on; both flags also work with a course path, `--begleiter`, `--quickie`, `--auftrag`, `--new-mode` and `--add` |
-| `openstudy --engine claude --wochenvorbereitung woche\|morgen\|beginn\|abend` | Unattended (Claude Code only; refused under opencode): builds and updates the appointment tabs of the week from the timetable and the synced material and appends the Nachbereitung in the evening, no chat; for timers, with `--dry-run` to inspect ([docs/modes.md § Wochenvorbereitung](docs/modes.md#wochenvorbereitung)) |
+| `openstudy --engine claude --wochenvorbereitung woche\|morgen\|beginn\|abend` | Unattended (Claude Code only; refused under opencode): builds and updates the appointment tabs of the week from the timetable and the synced material and appends the Nachbereitung in the evening, no chat; started by the schedule below or by timers, with `--dry-run` to inspect ([docs/modes.md § Wochenvorbereitung](docs/modes.md#wochenvorbereitung)) |
+| `openstudy --jobs-install` / `--jobs-remove` | Make this machine run those phases on the times of the menu's Nachtjobs page (one cron line), or end that |
 
 Mechanics of the three modes, the streak and the dossiers: [docs/modes.md](docs/modes.md).
 The Begleiter reads who you are and where your timetable lives from a tab

@@ -1,18 +1,26 @@
-"""The unattended jobs as the menu shows them: one status file per job and the text of the jobs page.
+"""The unattended jobs: one status file per job, the text of the jobs page, and the own schedule.
 
 The jobs are the phases of the Wochenvorbereitung (wochenvorbereitung.py). Two kinds of files, two writers:
 the menu writes only the switches (registry section `wochenvorbereitung`), the host that runs the jobs writes
 only `<state_dir>/jobs/<phase>.json`. Both are synced, so the page works on every host and neither side
 overwrites the other. Pure stdlib, no curses.
+
+The own schedule: cron starts `--jobs-tick` every five minutes on one host (registry `runner`), and the tick starts
+the phases that are due, one after the other. What ran today is kept in a local file of that host (`Slots`).
 """
+import hashlib
 import json
+import os
 import platform
+import signal
+import subprocess
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import wochenvorbereitung as wv
 
-JOBS = {                       # phase: (name, when; the timers own the exact time)
+JOBS = {                       # phase: (name, when; used while timers start the phases and own the time)
     "woche": ("Woche", "samstags"),
     "morgen": ("Morgen", "täglich früh"),
     "beginn": ("Beginn", "Mo–Fr zu den Terminen"),
@@ -118,12 +126,16 @@ def outcome(phase: str, status: "dict | None", now: datetime, on: bool = True) -
 
 
 def page(cfg: "wv.Config", now: datetime) -> list:
-    """The rows of the jobs page as (key for `wv.set_value`, on, text). Steps and extras stand under their job."""
+    """The rows of the jobs page as (key for `wv.set_value`, on, text); a row without a switch has on = None. Steps and extras stand under their job."""
     rows = []
     for phase, (name, cadence) in JOBS.items():
         status, on = read_status(cfg.state_dir, phase), phase not in cfg.aus
+        if cfg.runner and phase in cfg.zeiten:
+            cadence = ("samstags " if phase == "woche" else "täglich ") + cfg.zeiten[phase]
         rows.append((f"job:{phase}", on,
                      f"{name:<7} {cadence:<22} {outcome(phase, status, now, on)}"))
+        if cfg.runner and phase in cfg.zeiten:
+            rows.append((f"zeit:{phase}", None, f"    Uhrzeit {cfg.zeiten[phase]} ändern …"))
         rows += [(key, getattr(cfg, key), f"    {label}") for key, label in EXTRAS.get(phase, ())]
         if phase == "morgen":
             last = {s.get("name"): s for s in (status or {}).get("schritte") or []}
@@ -140,12 +152,17 @@ def lines(rows) -> list:
     out = []
     for _, on, text in rows:
         body = text.lstrip()
-        out.append(" " * (len(text) - len(body)) + ("☑ " if on else "☐ ") + body)
+        out.append(" " * (len(text) - len(body)) + ("  " if on is None else "☑ " if on else "☐ ") + body)
     return out
 
 
 def runner(cfg: "wv.Config", now: datetime) -> str:
-    """Which host reported last, and when."""
+    """The host of the own schedule and whether it is alive; with timers, which host reported last, and when."""
+    if cfg.runner:
+        beat, name = heartbeat(cfg), cfg.runner.get("name") or "?"
+        if beat is None:
+            return f"Taktgeber {name}: noch nicht gemeldet"
+        return f"Taktgeber {name}: " + (f"steht, zuletzt {when(beat, now)}" if now - beat > STALE else "läuft")
     seen = [s for s in (read_status(cfg.state_dir, p) for p in JOBS) if s]
     if not seen:
         return "noch kein Rechner gemeldet"
@@ -159,4 +176,210 @@ def summary(cfg: "wv.Config", now: datetime) -> str:
     text = f"{len(on)} von {len(JOBS)} an"
     bad = [JOBS[p][0] for p in on if any(w in outcome(p, read_status(cfg.state_dir, p), now)
                                          for w in ("FEHLER", "abgebrochen", "überfällig"))]
+    if cfg.runner and now - (heartbeat(cfg) or datetime.min) > STALE:
+        text += " · Taktgeber steht"
     return text + (f" · prüfen: {', '.join(bad)}" if bad else "")
+
+
+# ----------------------------------------------------------------------------
+# the own schedule
+# ----------------------------------------------------------------------------
+TICK_MINUTES = 5
+BEAT_EVERY = timedelta(minutes=30)      # the synced sign of life; every tick would sync a file all day
+STALE = timedelta(minutes=90)
+RUN_TIMEOUT_S, KILL_GRACE_S = 14400, 60
+WAIT_MAX = timedelta(hours=4)
+ORDER = ("woche", "morgen", "abend", "beginn")      # `woche` before `morgen`: both may be due at the same time
+
+
+def machine_id(path: str = "/etc/machine-id") -> str:
+    """A short id of this host that a new host name does not change (hashed, the registry is synced)."""
+    try:
+        raw = Path(path).read_text(encoding="utf-8").strip()
+    except OSError:
+        raw = platform.node()
+    return hashlib.sha256(("study-jobs:" + raw).encode()).hexdigest()[:12]
+
+
+def _beat_path(cfg: "wv.Config") -> Path:
+    return Path(cfg.state_dir) / "jobs" / "takt.json"
+
+
+def heartbeat(cfg: "wv.Config") -> "datetime | None":
+    try:
+        return datetime.fromisoformat(json.loads(_beat_path(cfg).read_text(encoding="utf-8"))["zeit"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def beat(cfg: "wv.Config", now: datetime) -> None:
+    last = heartbeat(cfg)
+    if last is None or not timedelta(0) <= now - last < BEAT_EVERY:
+        wv.write_state(_beat_path(cfg), {"rechner": platform.node(), "zeit": now.isoformat(timespec="seconds")})
+
+
+class Slots:
+    """What the schedule started on which day, in a local file of the runner. Written only under the job lock."""
+
+    def __init__(self, folder):
+        self.path, self.tick = Path(folder) / "jobs.json", Path(folder) / "jobs-takt"
+
+    def read(self) -> dict:
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def get(self, phase: str, day) -> "str | None":
+        """`laeuft`, `ok` or `fehler` for that day, None when the phase was not started on it."""
+        slot = self.read().get(phase) or {}
+        return slot.get("status") if slot.get("tag") == day.isoformat() else None
+
+    def set(self, phase: str, day, status: str) -> None:
+        wv.write_state(self.path, {**self.read(), phase: {"tag": day.isoformat(), "status": status}})
+
+
+def scheduled(cfg: "wv.Config", phase: str, day) -> "datetime | None":
+    """When the phase starts on that day; None when it is off or does not run on it."""
+    if phase in cfg.aus or (phase == "woche" and day.weekday() != 5):
+        return None
+    return datetime.combine(day, datetime.strptime(cfg.zeiten[phase], "%H:%M").time())
+
+
+def is_due(cfg: "wv.Config", slots: Slots, phase: str, now: datetime) -> bool:
+    """A missed start is caught up on the same day, never later: the phases work on "today". A started phase
+    is not started again that day, failed or not."""
+    if phase == "beginn":
+        return phase not in cfg.aus and now.weekday() < 5 and 7 <= now.hour < 21
+    at = scheduled(cfg, phase, now.date())
+    return at is not None and now >= at and slots.get(phase, now.date()) is None
+
+
+def take_lock(path):
+    """The lock file object, or None when another run holds it. One lock for all phases: a run selects its board
+    on the shared link, so two runs at once could write to each other's board."""
+    import fcntl
+    fh = open(path, "a")
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fh.close()
+        return None
+    return fh
+
+
+def run_phase(argv: list, env: dict, lock, timeout: float = RUN_TIMEOUT_S) -> int:
+    """Run one phase in its own session and end the whole session at the timeout (a step under `timeout` has its own
+    process group). The child holds the lock too, so it stays taken when the tick is killed."""
+    proc = subprocess.Popen(argv, env=env, cwd=os.path.expanduser("~"), stdin=subprocess.DEVNULL, start_new_session=True,
+                            pass_fds=[lock.fileno()])
+    try:
+        return proc.wait(timeout)
+    except subprocess.TimeoutExpired:
+        _signal_session(proc.pid, signal.SIGTERM)
+        end = time.monotonic() + KILL_GRACE_S
+        while proc.poll() is None and time.monotonic() < end:
+            time.sleep(0.1)
+        _signal_session(proc.pid, signal.SIGKILL)
+        proc.wait()
+        return 124
+
+
+def _signal_session(sid: int, sig: int) -> None:
+    for pid in [int(p) for p in os.listdir("/proc") if p.isdigit()]:
+        try:
+            if os.getsid(pid) == sid:
+                os.kill(pid, sig)
+        except OSError:
+            pass
+
+
+def tick(load, folder, lock_path, run, clock=datetime.now) -> int:
+    """One tick: start what is due, one phase after the other. `load()` gives the config, `run(phase, lock)` an exit
+    code. The config is read again before each phase, so a switch counts up to the last moment."""
+    cfg, slots = load(), Slots(folder)
+    if cfg.runner.get("id") != machine_id():
+        return 0
+    slots.path.parent.mkdir(parents=True, exist_ok=True)
+    slots.tick.touch()
+    beat(cfg, clock())
+    if not any(is_due(cfg, slots, p, clock()) for p in ORDER):
+        return 0
+    lock = take_lock(lock_path)
+    if lock is None:
+        return 0                    # still due at the next tick
+    failed = 0
+    with lock:
+        for phase in ORDER:
+            cfg, now = load(), clock()
+            if not is_due(cfg, slots, phase, now):
+                continue
+            if phase != "beginn":
+                slots.set(phase, now.date(), "laeuft")
+            rc = run(phase, lock)
+            if phase != "beginn":
+                slots.set(phase, now.date(), "fehler" if rc else "ok")
+            failed += bool(rc)
+    return 1 if failed else 0
+
+
+def wait(load, phases, folder, lock_path, clock=datetime.now, sleep=time.sleep, say=print) -> int:
+    """Return when today's starts of `phases` are over, for a job that needs their results. It asks for the start of
+    the day, not for a running process: both jobs may begin in the same minute. `WAIT_MAX` counts for each phase. 0 = all over or not planned,
+    1 = one failed, the schedule does not run here, or the time is up."""
+    slots, rc, day = Slots(folder), 0, clock().date()
+    for phase in phases:
+        begin = clock()
+        while True:
+            cfg, now = load(), clock()
+            if cfg.runner.get("id") != machine_id():
+                say("Der Zeitplan läuft nicht auf diesem Rechner.")
+                return 1
+            at, status = scheduled(cfg, phase, day), slots.get(phase, day)
+            if status in ("ok", "fehler"):
+                rc = rc or int(status == "fehler")
+                say(f"{phase}: {'fertig' if status == 'ok' else 'gescheitert'}")
+                break
+            if status is None and at is None:
+                say(f"{phase}: heute nicht geplant")
+                break
+            if status is None and at - now > WAIT_MAX:
+                say(f"{phase}: erst um {at:%H:%M} geplant, nicht gewartet")
+                break
+            if status == "laeuft":
+                lock = take_lock(lock_path)
+                if lock is not None:            # nobody works on it any more
+                    lock.close()
+                    if slots.get(phase, day) == "laeuft":
+                        say(f"{phase}: abgebrochen")
+                        rc = 1
+                        break
+                    continue
+            else:
+                try:
+                    last = datetime.fromtimestamp(slots.tick.stat().st_mtime)
+                except OSError:
+                    last = begin
+                if now - max(last, begin) > timedelta(minutes=3 * TICK_MINUTES) and not _busy(lock_path):
+                    say(f"{phase}: der Taktgeber läuft nicht")
+                    return 1
+            if now - begin > WAIT_MAX:
+                say(f"{phase}: nach {WAIT_MAX} nicht fertig")
+                return 1
+            sleep(15)
+    return rc
+
+
+def _busy(lock_path) -> bool:
+    lock = take_lock(lock_path)
+    if lock is None:
+        return True
+    lock.close()
+    return False
+
+
+def cron_line(python: str, main_py: str, log: str) -> str:
+    import shlex
+    return (f"*/{TICK_MINUTES} * * * * umask 077; {shlex.quote(python)} {shlex.quote(main_py)} --jobs-tick "
+            f">> {shlex.quote(log)} 2>&1")
