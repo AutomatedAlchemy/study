@@ -136,11 +136,18 @@ dossier and your upcoming exams, greets you, names up to three things it notices
 asks what you want to tackle. It starts at the courses' common parent folder.
 
 The Gärtner row opens a checklist of your courses: `Enter` ticks or unticks one,
-and the last entry, „Gärtner starten“, starts it. „Gärtner für diesen Kurs“ in a
+and „▶ Gärtner starten“ below them starts it. „Gärtner für diesen Kurs“ in a
 course row's `→` list opens it with that course ticked. Ticked courses are named
 as the focus; the others are there for comparison and change only when you say so.
 From a script, `openstudy --gaertner PFAD…` sets the focus; a path that is not
 registered is shown but not registered.
+
+Two more entries are at the end of that list. „Effort“ gives the Gärtner an effort of its
+own, which is remembered per backend; without one it uses the Effort row's. „▶ Gärtner mit
+ultracode starten“ (Claude Code only) turns on ultracode for this one start: Claude plans
+workflows with many subagents, which suits work on many courses and costs far more tokens.
+It is never remembered. Workflows only read and check until you have given your OK to the
+plan. From a script: `openstudy --gaertner --effort xhigh --ultracode`.
 
 Before anything that moves, deletes or merges files, or changes the course list,
 it shows a short plan and waits for your OK. It changes the course list only
@@ -148,7 +155,7 @@ through `openstudy --register` / `--unregister`, never by editing the registry f
 and moves what should go into `_archiv/` inside the course instead of deleting
 it, unless you ask for deletion. After a merge it re-estimates the `Fortschritt:`
 line and sets `Übersicht: fehlt`, so the next study session builds a new overview.
-The Gärtner keeps no state and does not count towards the Quickie streak.
+The Gärtner remembers nothing but its effort and does not count towards the Quickie streak.
 
 ## Wochenvorbereitung
 

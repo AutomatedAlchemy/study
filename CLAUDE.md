@@ -378,12 +378,13 @@ menu parses, so a merge leaves one valid `Fortschritt:` line and resets the
 overview to `Übersicht: fehlt`.
 
 In `_menu_loop` it is a key, in `_menu_loop_tui` a menu-internal row (`_TUI_GAERTNER`);
-either way it is not in `_SENTINELS`, not a valid default, no registry state,
-no streak. A CLI focus path that is not registered is shown but not
+either way it is not in `_SENTINELS`, not a valid default, no streak. Its only registry
+state is `gaertner_effort` (§ Model and effort). A CLI focus path that is not registered is shown but not
 registered, because registering is itself a change that needs the plan.
 
-`_menu_loop_tui` picks the focus with a checklist (`gaertner_pick`, its last
-entry starts the Gärtner). The multiselect of the classic layout exists for the focus and is menu state only (`multi`,
+`_menu_loop_tui` picks the focus with a checklist (`gaertner_pick`); below the courses
+are the start, the start with ultracode (claude only) and the Gärtner's effort. The classic
+layout has neither of the last two; it uses the stored effort. The multiselect of the classic layout exists for the focus and is menu state only (`multi`,
 `checked` in `_menu_loop`): Space opens it with the cursor row checked, Space
 toggles, `g` returns `("gaertner", checked)`, Enter/Esc/`q` leave it. Inside
 the mode the other keys (`d`, `x`, the switches) are ignored on purpose, and
@@ -551,7 +552,7 @@ Two places, by what they are:
   list must mean the same on every machine and travel with sync, which a per-host file in
   `~/.config` or a file beside the tool could not do for the two engines and for Windows.
 - **Everything else** (`default`, `medium`, `exams_file`, `quickies`, `meta`, and per engine
-  under `engines.<engine>` `model`/`effort`) is `data/registry.json`, anchored to
+  under `engines.<engine>` `model`/`effort`/`gaertner_effort`) is `data/registry.json`, anchored to
   `SCRIPT_DIR`. Gitignored runtime state.
 
 Rules to keep:
@@ -610,6 +611,23 @@ and `_select_model` / `_select_effort` are the model readers. An explicit pick
 bypasses `tier_effort` on purpose: choosing `high` in the menu on a Max host must
 give high, or the switch would be a lie. The menu label for the medium row reads
 "Userspace"; the registry key, the templates and the code all still say `medium`.
+
+A start can differ from the row in two ways (2026-12-19, asked for by the owner, above all
+for the Gärtner). **Effort:** `_select_effort(own)` takes `--effort` for this start, else the
+session type's own pick, else the Effort row's. Only the Gärtner has an own pick, the
+per-engine key `gaertner_effort` (`None` = the row's; the key stays in the dict, because
+`_save_registry` keeps a stored value it does not find there). **ultracode:**
+`_START_ULTRACODE`, set by `--ultracode` or by the menu through `data["_ultracode"]`, which
+`run_menu` pops before it saves. It is not stored on purpose: the registry syncs and the
+autostart and `g` start without a question, so a stored switch would spend tokens unnoticed.
+- The key goes into the one `--settings` JSON of `_claude_board_args`. With two `--settings`
+  Claude Code reads only the last one (tested on 2.1.353), so a second flag would bring the
+  hidden board connector back or drop ultracode.
+- `--effort ultracode` is not used: it sets the effort to xhigh. The settings key leaves it
+  alone (tested with low and medium; keeping it on below xhigh needs Claude Code 2.1.284).
+- Agents in a workflow inherit the session's model and do not get the appended system prompt.
+  With ultracode on, `_subagent_rule` therefore covers `agent()` calls too, and the Gärtner
+  prompt says that workflows only read before the OK and that the rules go into each brief.
 
 No automatic switching of model, effort or autostart based on Claude usage limits (owner, 2026-12-15).
 

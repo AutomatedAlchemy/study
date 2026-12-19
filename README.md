@@ -114,7 +114,15 @@ full one (opencode and agy). `--set-model` takes
 the same names or any `provider/model` id, e.g.
 `openstudy --set-model opencode/<name>-free`. Effort (the Effort row, `--set-effort`) applies
 to the six named models (the Gemini ones cap `max` at `xhigh`); with any other model
-opencode uses the model's own setting.
+opencode uses the model's own setting. `--effort LEVEL` sets it for one start, and the
+[Gärtner](docs/modes.md#gärtner) can keep an effort of its own.
+
+**Ultracode (Claude Code only).** With ultracode on, Claude Code plans workflows with many
+subagents for larger tasks. That costs far more tokens and time, so it is off and has to be
+chosen for each start: „Mit ultracode starten“ in a row's `→` list, „Gärtner mit ultracode
+starten“ in the Gärtner's list, or `--ultracode` on the command line. It leaves the effort as
+you set it. It needs Claude Code 2.1.284 or later with dynamic workflows enabled (on the Pro
+plan: `/config`); without them the session starts normally.
 
 The agy backend runs the session in `agy` (Google Antigravity CLI). Per session it
 mounts a temporary folder with `--add-dir`: a plugin there carries the tutor prompt
@@ -238,6 +246,7 @@ itself.
 | `openstudy --begleiter` | Begleiter (the default): one session over all courses checks the timetable for the current time and helps with what is due — a lecture running now, starting soon or just ended, a deadline, or a Häppchen in free time |
 | `openstudy --quickie` | One short, winnable Häppchen (about 5 min); counts a daily streak |
 | `openstudy --gaertner [PFAD…]` | Gärtner: a maintenance session, no studying. You tell it in chat which courses to clean up, merge or revise; the paths are its focus |
+| `openstudy --gaertner --effort xhigh --ultracode` | The same with an effort for this start only and ultracode on; both flags also work with a course path, `--begleiter`, `--quickie`, `--auftrag`, `--new-mode` and `--add` |
 | `openstudy --engine claude --wochenvorbereitung woche\|morgen\|beginn\|abend` | Unattended (Claude Code only; refused under opencode): builds and updates the appointment tabs of the week from the timetable and the synced material and appends the Nachbereitung in the evening, no chat; for timers, with `--dry-run` to inspect ([docs/modes.md § Wochenvorbereitung](docs/modes.md#wochenvorbereitung)) |
 
 Mechanics of the three modes, the streak and the dossiers: [docs/modes.md](docs/modes.md).

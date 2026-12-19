@@ -46,6 +46,8 @@ def spawns(monkeypatch, tmp_path):
     monkeypatch.setenv("STUDY_REGISTRY", str(tmp_path / "registry.json"))
     monkeypatch.setattr(m, "ENGINE", "claude")
     monkeypatch.setattr(m, "_CLI_ENGINE", None)
+    monkeypatch.setattr(m, "_START_EFFORT", None)
+    monkeypatch.setattr(m, "_START_ULTRACODE", False)
     monkeypatch.setattr(m, "_detect_backends", lambda: {"opencode": True, "claude": True, "gemini": True})
     monkeypatch.setattr(m, "_migrate_shortcuts", lambda: None)     # never touches the real shortcuts
     monkeypatch.setattr(m, "_WARNED", set())
@@ -338,6 +340,51 @@ def test_gaertner_sees_every_course_and_keeps_no_state(tmp_path, spawns):
     assert m.opening_message_gaertner([a, b], []).count(a) == 1  # no focus, no focus list
     reg = m._load_registry()
     assert loose not in reg["workspaces"] and "quickies" not in reg
+
+
+def test_gaertner_effort_is_its_own_and_ultracode_is_for_one_start(tmp_path, monkeypatch, spawns, capsys):
+    """The Gärtner takes its own effort when one is picked, else the Effort row's; `--effort`
+    wins for one start. ultracode shares the one --settings with the hidden board connector
+    (Claude Code reads only the last), keeps the effort, and is never stored."""
+    a, = _courses(tmp_path, "Physik")
+    m._register_workspace(a)
+    flag = lambda argv, name: argv[argv.index(name) + 1]
+    def start(*argv):
+        monkeypatch.setattr(sys, "argv", ["openstudy", *argv])
+        assert m.main() == 0
+        return spawns["popen"][-1]
+    spawns["allow_popen"] = True
+    m._set_effort("low")
+    assert flag(start("--gaertner"), "--effort") == "low"
+    data = m._load_registry()
+    data["gaertner_effort"] = "xhigh"
+    m._save_registry(data)
+    plain = start("--gaertner")
+    assert flag(plain, "--effort") == "xhigh" and "ultracode" not in flag(plain, "--settings")
+    assert flag(start(a), "--effort") == "low"                  # the courses keep the row's
+    argv = start("--gaertner", "--effort", "medium", "--ultracode")
+    assert argv.count("--settings") == argv.count("--effort") == 1
+    assert flag(argv, "--effort") == "medium"
+    settings = json.loads(flag(argv, "--settings"))
+    assert settings["ultracode"] is True and settings["deniedMcpServers"]
+    assert "agent()" in flag(argv, "--append-system-prompt")    # workflow agents: never on opus
+    assert "agent()" not in flag(plain, "--append-system-prompt")
+    assert json.loads(flag(start(a, "--ultracode"), "--settings"))["ultracode"] is True
+    stored = json.loads(m._registry_path().read_text(encoding="utf-8"))
+    assert stored["engines"]["claude"]["gaertner_effort"] == "xhigh"    # per backend
+    assert "ultracode" not in json.dumps(stored)
+    capsys.readouterr()
+    start("--list")
+    assert "Effort: low (Gärtner: xhigh)" in capsys.readouterr().out
+    # the other backends have no ultracode: a hint, and the start goes on without it
+    monkeypatch.setattr(m, "ENGINE", "opencode")
+    argv = start("--gaertner", "--ultracode")
+    assert "ultracode" not in " ".join(argv).lower()
+    assert "nur mit dem Backend Claude Code" in "".join(capsys.readouterr())
+    # the menu offers both, so the flags are refused there
+    monkeypatch.setattr(sys, "argv", ["openstudy", "--ultracode"])
+    with pytest.raises(SystemExit):
+        m.main()
 
 
 # ---- prompts: orient, never re-encode the procedure ----------------------
@@ -1972,6 +2019,13 @@ def test_tui_menu_gives_the_same_results_without_letter_keys(tmp_path, monkeypat
     # the Gärtner row: a checklist of the courses, the start at its end
     assert keys(down, down, down, enter, up, 32, down, enter) == ("gaertner", [b])
     assert keys(ord("g"), enter) == ("gaertner", [])           # the cursor starts on the start entry
+    assert menu["_ultracode"] is False
+    # below it: the start with ultracode, and the Gärtner's own effort (its list starts at "wie oben")
+    assert keys(ord("g"), down, enter) == ("gaertner", []) and menu["_ultracode"] is True
+    assert keys(ord("g"), down, down, enter, *[down] * 4, enter, up, up, enter) == ("gaertner", [])
+    assert menu["gaertner_effort"] == "xhigh" and "effort" not in menu
+    assert keys(ord("g"), down, down, enter, *[up] * 4, enter, up, up, enter) == ("gaertner", [])
+    assert menu["gaertner_effort"] is None and menu["_ultracode"] is False
     assert keys(down, down, down, down, enter) == ("quit", None)
     # the mouse: rows 9-14 are Begleiter, Quickie, Eigener Modus, a, b, add; 3-6 the settings
     events = []
@@ -1985,7 +2039,13 @@ def test_tui_menu_gives_the_same_results_without_letter_keys(tmp_path, monkeypat
     assert keys(curses.KEY_MOUSE, curses.KEY_MOUSE) == ("launch", b)
     events[:] = [click(3), click(3), (0, 90, 40, 0, curses.BUTTON1_PRESSED), click(9), click(9)]
     assert keys(*[curses.KEY_MOUSE] * 5) == ("begleiter", None)    # a click outside closes the list
-    assert [v for _, v in m._tui_row_actions(menu, a, a)] == ["start", "once", "mode_new", "gaertner", "delete"]
+    assert [v for _, v in m._tui_row_actions(menu, a, a)] == [
+        "start", "once", "mode_new", "gaertner", "ultracode", "delete"]
+    assert keys(right, *[down] * 4, enter) == ("launch", a) and menu["_ultracode"] is True
+    monkeypatch.setattr(m, "ENGINE", "opencode")               # only Claude Code has it
+    assert "ultracode" not in [v for _, v in m._tui_row_actions(menu, a, a)]
+    assert keys(ord("g"), down, enter, down, enter, up, enter) == ("gaertner", [])
+    assert menu["gaertner_effort"] == "low" and menu["_ultracode"] is False
     assert "default" in [v for _, v in m._tui_row_actions(menu, b, a)]
 
 

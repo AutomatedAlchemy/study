@@ -341,6 +341,11 @@ DEFAULT_MODEL = "opus"
 DEFAULT_EFFORT = "medium"
 _EFFORTS = ("low", "medium", "high", "xhigh", "max")
 _EFFORT_LABELS = {e: e for e in _EFFORTS}
+# For the session this process starts, never stored: `--effort`, `--ultracode` and the
+# menu's ultracode entries. ultracode is Claude Code's standing order to plan workflows
+# with many subagents; it runs at whatever effort the session has.
+_START_EFFORT: "str | None" = None
+_START_ULTRACODE = False
 
 
 # opencode model ids per menu alias. The registry keeps the short alias.
@@ -638,13 +643,19 @@ def _claude_board_args() -> list[str]:
     """Claude Code flags for the board: its own MCP entry, and the claude.ai
     connector of the same service hidden for this session only. A connector at
     the entry's own address needs no hiding (Claude Code drops it as a duplicate
-    of the local entry), and naming it would hide the entry too."""
+    of the local entry), and naming it would hide the entry too.
+
+    ultracode goes into the same `--settings`: of two, Claude Code reads only the last.
+    `--effort ultracode` is no substitute, because it sets the effort to xhigh."""
     url = _board_mcp_url()
     entry = {"mcpServers": {BOARD_MCP_NAME: {"type": "http", "url": url}}}
     hide = [{"serverUrl": u} for u in BOARD_CONNECTOR_URLS if u.rstrip("/") != url.rstrip("/")]
     args = ["--mcp-config", json.dumps(entry)]
-    if hide:
-        args += ["--settings", json.dumps({"deniedMcpServers": hide})]
+    settings: dict = {"deniedMcpServers": hide} if hide else {}
+    if _ultracode_on():
+        settings["ultracode"] = True
+    if settings:
+        args += ["--settings", json.dumps(settings)]
     return args
 
 
@@ -661,7 +672,8 @@ def _edit_roots(workdir: str) -> "list[str]":
     return policy.edit_roots(_study_root(), workdir)
 
 
-def _backend_launch(prompt: str, workdir: str, *, dry: bool = False) -> list[str]:
+def _backend_launch(prompt: str, workdir: str, *, dry: bool = False,
+                    effort: "str | None" = None) -> list[str]:
     """The command prefix that starts the engine with `prompt` appended.
 
     claude: `--append-system-prompt`.
@@ -680,7 +692,12 @@ def _backend_launch(prompt: str, workdir: str, *, dry: bool = False) -> list[str
     does not check variable assignments.
 
     `dry`: only the argv is shown (`--dry-run`), so agy gets no board entry.
+    `effort`: the session type's own effort (the Gärtner's) in place of the Effort row's.
     """
+    effort = _select_effort(effort)
+    if _START_ULTRACODE and not _ultracode_on():
+        _warn_once("Hinweis: ultracode gibt es nur mit dem Backend Claude Code. "
+                   "Die Session startet ohne.")
     if ENGINE == "claude":
         # --mcp-config and --settings take several values each, so they stand before
         # another flag, never last: the opening message is a positional argument.
@@ -688,7 +705,7 @@ def _backend_launch(prompt: str, workdir: str, *, dry: bool = False) -> list[str
         # commands and blocks risky ones, whatever the user's default mode is.
         return ["claude", *_claude_board_args(),
                 "--permission-mode", "auto",
-                "--model", _select_model(), "--effort", _select_effort(),
+                "--model", _select_model(), "--effort", effort,
                 "--append-system-prompt", prompt]
     if ENGINE == "gemini":
         session_dir = _agy_session_dir(prompt, workdir, dry=dry)
@@ -701,7 +718,6 @@ def _backend_launch(prompt: str, workdir: str, *, dry: bool = False) -> list[str
         if model != AGY_STANDARD:
             argv += ["--model", _AGY_MODEL_IDS.get(model, model)]
             if model in _AGY_MODEL_IDS:
-                effort = _select_effort()
                 if model in _GEMINI_ALIASES and effort == "max":
                     effort = "xhigh"
                 argv += ["--effort", effort]
@@ -724,7 +740,6 @@ def _backend_launch(prompt: str, workdir: str, *, dry: bool = False) -> list[str
         config["model"] = {"providerID": provider, "model": name}
         if model in _OPENCODE_MODEL_IDS:
             # Effort variants are known for the menu aliases only.
-            effort = _select_effort()
             if model in _GEMINI_ALIASES and effort == "max":
                 effort = "xhigh"
             config["model"]["variant"] = effort
@@ -880,6 +895,12 @@ def _current_effort() -> str:
     """The picked effort from the registry, else the default."""
     raw = str(_load_registry().get("effort") or "").strip().lower()
     return raw if raw in _EFFORTS else DEFAULT_EFFORT
+
+
+def _gaertner_effort(data: "dict | None" = None) -> "str | None":
+    """The effort picked for the Gärtner alone; None: it takes the Effort row's."""
+    raw = (_load_registry() if data is None else data).get("gaertner_effort")
+    return raw if raw in _EFFORTS else None
 
 
 def _extra_models() -> list[str]:
@@ -1044,9 +1065,14 @@ def _feed_cards_brief() -> str:
 
 def _subagent_rule() -> str:
     if ENGINE == "claude":
-        return ("Subagenten (Agent-Tool) startest du immer mit ausdrücklichem Modell: "
+        rule = ("Subagenten (Agent-Tool) startest du immer mit ausdrücklichem Modell: "
                 "`model: sonnet`, für einfache Arbeit wie Suchen oder Abschreiben "
                 "`model: haiku`. Nie opus.")
+        if _ultracode_on():
+            rule += (" Das gilt auch in Workflow-Skripten: jeder `agent()`-Aufruf bekommt "
+                     "`model: 'sonnet'` oder `model: 'haiku'`, sonst läuft er auf dem Modell "
+                     "der Session.")
+        return rule
     if ENGINE == "gemini":
         return ("Subagenten (invoke_subagent) nimmst du nur für abgegrenzte Teilarbeit wie "
                 "Suchen oder Abschreiben. Sie laufen auf dem Modell der Session.")
@@ -1267,10 +1293,16 @@ def _select_model() -> str:
     return _current_model()
 
 
-def _select_effort() -> str:
-    """The effort a launch gets. Used exactly as picked: an explicit choice in
+def _select_effort(own: "str | None" = None) -> str:
+    """The effort a launch gets: `--effort` for this start, else the session type's
+    own pick, else the Effort row's. Used exactly as picked: an explicit choice in
     the menu is not second-guessed by the per-tier band (user, 2026-09-16)."""
-    return _current_effort()
+    return _START_EFFORT or own or _current_effort()
+
+
+def _ultracode_on() -> bool:
+    """Whether this start runs with ultracode, which only Claude Code has."""
+    return _START_ULTRACODE and ENGINE == "claude"
 
 
 def _build_argv(workspace: str, *, dry: bool = False) -> list[str]:
@@ -1461,7 +1493,7 @@ def _registry_path() -> Path:
 # registry dict (the menu reads and writes `data["model"]` and so on) for the
 # active engine; on disk they live under `engines.<engine>`. The medium is not one of
 # them: it stays the same when the backend changes, at the top level on disk too.
-_ENGINE_KEYS = ("model", "effort", "extra_models")
+_ENGINE_KEYS = ("model", "effort", "extra_models", "gaertner_effort")
 
 
 def _atomic_write(p: Path, payload: dict) -> None:
@@ -2465,7 +2497,8 @@ def _launch_quickie(data: dict, *, inline: bool, dry: bool = False) -> int:
 # sees every course's dossier; courses checked in the multiselect when `g` is
 # pressed are named as the focus. It shows a plan before anything that moves,
 # deletes or merges files or changes the course list, and changes the list
-# only through --register / --unregister. No registry state of its own.
+# only through --register / --unregister. Its only registry state is the effort
+# picked for it (`gaertner_effort`).
 # ----------------------------------------------------------------------------
 def _assemble_gaertner_prompt() -> str:
     """System prompt for the Gärtner: the maintenance rules. Which course needs
@@ -2495,8 +2528,12 @@ def _assemble_gaertner_prompt() -> str:
         "die alte Übersicht deckt ihn nicht mehr ab: ersetz ihre Zeile durch "
         "„Übersicht: fehlt“, dann baut die nächste Lern-Session eine neue.\n"
         "- Alle Dateiarbeit mit absoluten Pfaden. Die Medium-Mechanik unten brauchst du "
-        "nur, wenn die Pflege Inhalte im Arbeitsmedium betrifft.\n\n"
-        + _prompt_common()
+        "nur, wenn die Pflege Inhalte im Arbeitsmedium betrifft.\n"
+        + ("- Ultracode ist an. Workflows lesen und prüfen vor dem OK nur. Was einen Plan "
+           "braucht, ändern sie erst nach dem OK. Workflow-Agenten sehen diese Regeln nicht: "
+           "schreib jedem, der Dateien ändert, in den Auftrag, welche Dateien er ändern darf "
+           "und was davon für ihn gilt.\n" if _ultracode_on() else "")
+        + "\n" + _prompt_common()
     )
 
 
@@ -2526,7 +2563,8 @@ def _launch_gaertner(data: dict, focus: list, *, inline: bool, dry: bool = False
     so it can work across all of them."""
     workspaces = data["workspaces"]
     inner = [
-        *_backend_launch(_assemble_gaertner_prompt(), _tutor_workdir(list(workspaces) + list(focus)), dry=dry),
+        *_backend_launch(_assemble_gaertner_prompt(), _tutor_workdir(list(workspaces) + list(focus)),
+                         dry=dry, effort=_gaertner_effort(data)),
         *_opening_args(opening_message_gaertner(workspaces, focus)),
     ]
     if dry:
@@ -3702,6 +3740,7 @@ _TUI_QUIT = "\x00tui-quit"
 
 def _tui_row_actions(data: dict, row: str, default) -> list:
     """The list → opens on a row of the TUI menu: (label, verb) pairs, the start first."""
+    ultracode = [("Mit ultracode starten", "ultracode")] if ENGINE == "claude" else []
     if row == _ADD_SENTINEL:
         return [("Kurs oder Pfad hinzufügen …", "add")]
     if row == _CUSTOM_SENTINEL:
@@ -3719,6 +3758,7 @@ def _tui_row_actions(data: dict, row: str, default) -> list:
                 ("Einmal mit Zusatz starten …", "once"),
                 ("Überarbeiten …", "mode_new"),
                 ("Täglich zuerst: aus" if mode["daily"] else "Täglich zuerst: an", "daily"),
+                *ultracode,
                 ("Modus löschen", "delete")]
     acts = [("Starten", "start")]
     course = row in data["workspaces"]
@@ -3728,6 +3768,7 @@ def _tui_row_actions(data: dict, row: str, default) -> list:
                  ("Gärtner für diesen Kurs", "gaertner")]
     if row != default:
         acts.append(("Als Standard setzen", "default"))
+    acts += ultracode
     if course:
         acts.append(("Kurs entfernen …", "delete"))
     return acts
@@ -3928,21 +3969,36 @@ def _menu_loop_tui(stdscr, data: dict):
         return None
 
     def gaertner_pick(checked: list):
-        """Checklist of the courses; returns ("gaertner", focus) or None."""
+        """Checklist of the courses, then the two starts and the Gärtner's own effort;
+        returns ("gaertner", focus) or None."""
         cur = workspaces.index(checked[0]) if checked else len(workspaces)
+        verbs = ["start"] + (["ultracode"] if ENGINE == "claude" else []) + ["effort"]
         while True:
+            own = _gaertner_effort(data)
+            texts = {
+                "start": "▶ Gärtner starten" + (
+                    f" (Schwerpunkt: {len(checked)} Kurs{'e' if len(checked) > 1 else ''})"
+                    if checked else " (ohne Schwerpunkt)"),
+                "ultracode": "▶ Gärtner mit ultracode starten",
+                "effort": f"Effort: {own or effort + ' (wie in den Einstellungen)'}  ›"}
             labels = [("☑ " if ws in checked else "☐ ") + _course_label(data, ws) for ws in workspaces]
-            labels.append("▶ Gärtner starten" + (
-                f" (Schwerpunkt: {len(checked)} Kurs{'e' if len(checked) > 1 else ''})"
-                if checked else " (ohne Schwerpunkt)"))
-            i = _tui_pick(stdscr, C, "Gärtner: Kurse markieren", labels, cur, 2, 4)
+            i = _tui_pick(stdscr, C, "Gärtner: Kurse markieren",
+                          labels + [texts[v] for v in verbs], cur, 2, 4)
             if i is None:
                 return None
-            if i == len(workspaces):
-                return ("gaertner", list(checked))
-            ws = workspaces[i]
-            checked.remove(ws) if ws in checked else checked.append(ws)
             cur = i
+            if i < len(workspaces):
+                ws = workspaces[i]
+                checked.remove(ws) if ws in checked else checked.append(ws)
+            elif verbs[i - len(workspaces)] == "effort":
+                j = _tui_pick(stdscr, C, "Effort für den Gärtner",
+                              [f"wie in den Einstellungen ({effort})", *_EFFORTS],
+                              _EFFORTS.index(own) + 1 if own else 0, 4, 8)
+                if j is not None:        # persisted by the caller; None clears the stored pick
+                    data["gaertner_effort"] = _EFFORTS[j - 1] if j else None
+            else:
+                data["_ultracode"] = verbs[i - len(workspaces)] == "ultracode"   # popped by run_menu
+                return ("gaertner", list(checked))
 
     def row_action(row: str, verb: str):
         """Does `verb` for a row. Returns an action tuple, or None to stay in the menu."""
@@ -3958,7 +4014,8 @@ def _menu_loop_tui(stdscr, data: dict):
             if row == _CUSTOM_SENTINEL:
                 return ("mode_new", (None, None))
             verb = "start"
-        if verb == "start":
+        if verb in ("start", "ultracode"):
+            data["_ultracode"] = verb == "ultracode"         # popped by run_menu
             if mode:
                 return ("custom", (mode["text"], _mode_course(data, mode), mode["name"]))
             if row == _BEGLEITER_SENTINEL:
@@ -4233,6 +4290,7 @@ def run_menu() -> int:
             loop = functools.partial(_menu_loop, backend_from=backend_from)
         action, ws = curses.wrapper(loop, data)
         backend_from = None
+        ultracode = data.pop("_ultracode", False)     # for this start, never stored
         _save_registry(data)  # persist any default change made with 'd'
         if action == "engine" and ws in ENGINES:
             # Saved here, with the registry reloaded under the new backend: its model and
@@ -4257,6 +4315,9 @@ def run_menu() -> int:
         break
     if action == "quit":
         return 0
+    if ultracode:
+        global _START_ULTRACODE
+        _START_ULTRACODE = True
     if action == "launch" and ws:
         return launch(ws, inline=True)
     if action == "begleiter":
@@ -4989,6 +5050,13 @@ def _main() -> int:
                         choices=list(_EFFORTS),
                         help="set the effort the sessions launch with (low | medium | high | xhigh | max); "
                              "also switched in the menu with `e`")
+    parser.add_argument("--effort", metavar="EFFORT", default=None, choices=list(_EFFORTS),
+                        help="the effort for this start only, with a workspace or a session flag "
+                             "such as --gaertner (low | medium | high | xhigh | max)")
+    parser.add_argument("--ultracode", action="store_true",
+                        help="start this session with Claude Code's ultracode on: it plans workflows "
+                             "with many subagents for larger tasks and uses far more tokens; works at "
+                             "any effort, Claude Code backend only")
     parser.add_argument("--set-root", metavar="DIR", dest="set_root", default=None,
                         help="the folder your study material lives under on this host; the "
                              "course list is kept beside it (STUDY_ROOT overrides)")
@@ -5028,6 +5096,8 @@ def _main() -> int:
         global _CLI_ENGINE
         _CLI_ENGINE = args.engine
         _set_engine(args.engine)
+    global _START_EFFORT, _START_ULTRACODE
+    _START_EFFORT, _START_ULTRACODE = args.effort, args.ultracode
 
     if args.advertise:                      # (also handled pre-import above)
         print(json.dumps(list(ENTRIES.values())))
@@ -5061,7 +5131,8 @@ def _main() -> int:
         for w in data["workspaces"]:
             print(("* " if w == data["default"] else "  ") + w + _progress_suffix(w) + _overview_suffix(w))
         print(f"Userspace: {_MEDIUM_LABELS[_current_medium()]}")
-        print(f"Modell: {_model_label(_current_model())}   Effort: {_select_effort()}")
+        print(f"Modell: {_model_label(_current_model())}   Effort: {_current_effort()}"
+              + (f" (Gärtner: {_gaertner_effort(data)})" if _gaertner_effort(data) else ""))
         print(f"Root: {_study_root() or '— (STUDY_ROOT nicht gesetzt)'}")
         for text, _severity in _course_error_lines(data):
             print(text.strip())
@@ -5184,6 +5255,9 @@ def _main() -> int:
     # non-interactive and fall back to the registry default, so they remain
     # usable from scripts and from a pipe.
     if (args.menu or not args.workspace) and not (args.print_prompt or args.dry_run):
+        if args.effort or args.ultracode:
+            parser.error("--effort und --ultracode gelten für einen direkten Start (Kurs, --gaertner, "
+                         "--begleiter …); im Menü stehen beide zur Auswahl")
         return run_menu()
 
     ws = _resolve_workspace(args.workspace)
