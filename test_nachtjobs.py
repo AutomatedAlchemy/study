@@ -74,6 +74,32 @@ def test_steps_report_their_result_and_a_step_switched_off_is_left_out(env, monk
     assert "☐ Schritt aus" in text
 
 
+def test_a_step_can_leave_one_line_for_the_page(env, monkeypatch):
+    def sh(name, script):
+        return {"name": name, "befehl": ["/bin/sh", "-c", script], "timeout_s": 5}
+    setup(env, schritte=[sh("karten", 'printf "12 Quiz,\\t8 Spiele\\033[0m\\nzweite Zeile" > "$STUDY_STEP_RESULT"'),
+                         sh("lang", 'printf "%0200d" 7 > "$STUDY_STEP_RESULT"'),
+                         sh("kaputt", 'echo "2 Quellen gescheitert" > "$STUDY_STEP_RESULT"; exit 1'),
+                         sh("stumm", 'test -n "$STUDY_STEP_RESULT"')])
+    assert run(monkeypatch, "--engine", "claude", "--wochenvorbereitung", "morgen") == 0
+    steps = {s["name"]: s for s in nachtjobs.read_status(env / "state", "morgen")["schritte"]}
+    assert steps["karten"]["ergebnis"] == "12 Quiz, 8 Spiele [0m"          # one line, no control characters
+    assert len(steps["lang"]["ergebnis"]) == nachtjobs.RESULT_MAX
+    assert steps["kaputt"]["status"] == "fehler" and steps["kaputt"]["ergebnis"] == "2 Quellen gescheitert"
+    assert steps["stumm"]["status"] == "ok" and "ergebnis" not in steps["stumm"]
+    text = "\n".join(nachtjobs.lines(nachtjobs.page(m._jobs_config(m._load_registry())[0], m._wv_now())))
+    assert "FEHLER (Exit 1) · 2 Quellen gescheitert" in text
+
+
+def test_the_note_of_a_step_names_the_time_only_when_it_took_any():
+    note = nachtjobs.step_note
+    assert note({"status": "ok", "sekunden": 0, "ergebnis": "keine Vorlesung"}) == "ok · keine Vorlesung"
+    assert note({"status": "ok", "sekunden": 107, "ergebnis": "12 Quiz, 8 Spiele"}) == "ok, 107 s · 12 Quiz, 8 Spiele"
+    assert note({"status": "ok", "sekunden": 0}) == "ok, 0 s"               # a step that leaves no line
+    assert note({"status": "fehler", "grund": "Zeitlimit"}) == "FEHLER (Zeitlimit)"
+    assert note({"status": "aus"}) == note({}) == ""
+
+
 def test_a_crash_is_reported_and_still_raised(env, monkeypatch):
     def boom(*a, **k):
         raise RuntimeError("kaputt")

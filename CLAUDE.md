@@ -820,7 +820,9 @@ without a person. Invariants:
   (`name`, `befehl`, `timeout_s`, `zaehlt`; `parse_steps`) under `timeout --kill-after=STEP_KILL_GRACE_S`, cwd `/`,
   output to the unit's journal, before `_wv_plans`: feedkit's `job.py` moves the slide pick in its `state.json` on and
   the plans read that pick. Log lines `schritt <name>: ...`. Only a step with `zaehlt` (job.py) adds to `failed`; a
-  missing program is skipped. Not with `--termin`; `--dry-run` prints the command lines. The morgen unit has
+  missing program is skipped. Each step gets a fresh file path in `STUDY_STEP_RESULT` (`nachtjobs.RESULT_ENV`); the line
+  it leaves there goes into the status file as `ergebnis`, cleaned by `read_result`. The output of a step is never
+  parsed: the status file is synced, and the output can hold model or error text. Not with `--termin`; `--dry-run` prints the command lines. The morgen unit has
   `TimeoutStartSec=14400` for them.
 - Not built yet: the evening job reading `woche-<KW>.json`, PDF text cache.
 

@@ -247,7 +247,9 @@ material was not synchronised today, the run records that instead of a result.
   forge, import, export, clips), each with its own time limit. A step marked `zaehlt` makes the run
   fail when it fails; the others are only logged. Set with
   `--set-wochenvorbereitung schritte '<JSON list>'`, each entry with `name`, `befehl` (list; `~`
-  and `{datum}` are filled in), `timeout_s`, optional `zaehlt` and `an`.
+  and `{datum}` are filled in), `timeout_s`, optional `zaehlt` and `an`. A step can write one short
+  line into the file named by the environment variable `STUDY_STEP_RESULT`; the Nachtjobs page shows
+  it next to the step („ok · keine Vorlesung“).
 - **Configuration:** registry key `wochenvorbereitung`, set with
   `--set-wochenvorbereitung KEY VALUE`. Keys: `material_root`, `timetable`, `state_dir`,
   `cache_dir`, `env_file`, `engine`, `model`, `skip`, `extras`, `exceptions`, `slots`, `vorschau`, `frei`, `spiele`, `muster`, `schritte`, `job:<phase>`, `schritt:<name>`, and

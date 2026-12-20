@@ -33,6 +33,31 @@ EXTRAS = {                     # phase: switches of the registry section that be
 }
 RUNNING_MAX = timedelta(hours=4, minutes=10)     # the units stop a run after 4 h
 OVERDUE = {"woche": timedelta(days=7, hours=12), "morgen": timedelta(hours=30), "abend": timedelta(hours=30)}
+RESULT_ENV = "STUDY_STEP_RESULT"                 # a step may write one line for the page into the file this names
+RESULT_MAX = 60
+
+
+def read_result(path) -> str:
+    """The line a step left for the page: the first one, printable characters only, cut to RESULT_MAX. Empty when
+    the step left none."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            line = fh.readline(1000)
+    except OSError:
+        return ""
+    return " ".join("".join(c if c.isprintable() else " " for c in line).split())[:RESULT_MAX].rstrip()
+
+
+def step_note(done: dict) -> str:
+    """What the page says about a step's last run: the state, the time when it took any, the line the step left."""
+    if done.get("status") == "fehler":
+        parts = [f"FEHLER ({done.get('grund', '')})"]
+    elif done.get("status") == "ok":
+        told, secs = done.get("ergebnis"), done.get("sekunden", 0)
+        parts = ["ok" if told and not secs else f"ok, {secs} s"]
+    else:
+        return ""
+    return " · ".join(parts + [str(done["ergebnis"])] if done.get("ergebnis") else parts)
 
 
 def status_path(state_dir, phase: str) -> Path:
@@ -140,9 +165,7 @@ def page(cfg: "wv.Config", now: datetime) -> list:
         if phase == "morgen":
             last = {s.get("name"): s for s in (status or {}).get("schritte") or []}
             for step in cfg.schritte:
-                done = last.get(step.name) or {}
-                note = {"ok": f"ok, {done.get('sekunden', 0)} s", "fehler": f"FEHLER ({done.get('grund', '')})"
-                        }.get(done.get("status"), "")
+                note = step_note(last.get(step.name) or {})
                 rows.append((f"schritt:{step.name}", step.an, f"    Schritt {step.name:<14} {note}".rstrip()))
     return rows
 

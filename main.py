@@ -4905,7 +4905,9 @@ def _wv_run_steps(cfg: "wv.Config", now: datetime, dry_run: bool, run=subprocess
     """The morning run's feedkit steps (registry `schritte`), in order, before its own planning: job.py moves the
     feedkit's slide pick on, and the plans read that pick. Output goes to this unit's journal. Returns the number
     of failed steps that count (`zaehlt`); a failed step never stops a later one. `report` gets one entry per
-    step for the jobs page. A step switched off is left out."""
+    step for the jobs page, with the line the step left in the file `nachtjobs.RESULT_ENV` names, if it left one.
+    A step switched off is left out."""
+    import tempfile
     failed = 0
     report = [] if report is None else report
     for step in cfg.schritte:
@@ -4925,18 +4927,23 @@ def _wv_run_steps(cfg: "wv.Config", now: datetime, dry_run: bool, run=subprocess
             failed += step.zaehlt
             continue
         start = datetime.now()
-        try:
-            rc = run(argv, cwd="/", stdin=subprocess.DEVNULL).returncode
-        except OSError as exc:
-            rc = f"{type(exc).__name__}"
+        with tempfile.TemporaryDirectory(prefix="study-schritt-") as tmp:
+            result = Path(tmp) / "ergebnis"
+            try:
+                rc = run(argv, cwd="/", stdin=subprocess.DEVNULL,
+                         env={**os.environ, nachtjobs.RESULT_ENV: str(result)}).returncode
+            except OSError as exc:
+                rc = f"{type(exc).__name__}"
+            text = nachtjobs.read_result(result)
+        told = {"ergebnis": text} if text else {}
         secs = int((datetime.now() - start).total_seconds())
         if rc == 0:
-            _wv_log(f"schritt {step.name}: ok, {secs} s")
-            report.append({"name": step.name, "status": "ok", "sekunden": secs})
+            _wv_log(f"schritt {step.name}: ok, {secs} s" + (f", {text}" if text else ""))
+            report.append({"name": step.name, "status": "ok", "sekunden": secs, **told})
         else:
             why = "Zeitlimit" if rc in (124, 137) else f"Exit {rc}"
             _wv_log(f"schritt {step.name}: {why} nach {secs} s" + ("" if step.zaehlt else " (zählt nicht)"))
-            report.append({"name": step.name, "status": "fehler", "sekunden": secs, "grund": why})
+            report.append({"name": step.name, "status": "fehler", "sekunden": secs, "grund": why, **told})
             failed += step.zaehlt
     return failed
 
