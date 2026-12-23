@@ -731,6 +731,12 @@ without a person. Invariants:
   Read, Glob and Grep to the working directory and the `--add-dir` directories (material root,
   course folders, cache dir; wider than one course). `--strict-mcp-config` loads only the run's
   own board entry. `--setting-sources` has no documented value for "none" and is not used.
+- **Low weekly quota.** `_backend_headless` asks `_low_quota_model` (the optional helper
+  `tools/_shared/claude_budget.py`, job `openstudy`, `$STUDY_QUOTA_HELPER`). While it names a model, every
+  unattended run takes it instead of the menu's and gets no `--advisor`. Interactive sessions keep the menu's.
+- **Low Gemini budget.** `_backend_launch` under agy asks `_agy_budget_pick` (the optional helper
+  `tools/_shared/agy_budget.py`, `$STUDY_AGY_BUDGET_HELPER`). When it returns another model, the
+  session gets that `--model` and `--effort`, agy's standard model included.
 - **Unattended runs need claude.** `_wochenvorbereitung_main` exits with 2 and
   `UNATTENDED_OPENCODE_REFUSED` when the engine is opencode (flag, registry or default), dry runs
   included, and `_backend_headless` raises for opencode. Reason: `--auto` approves every tool not

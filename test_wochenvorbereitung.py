@@ -529,6 +529,21 @@ def test_headless_argv_claude_and_opencode(monkeypatch, tmp_path):
         m._backend_headless("PROMPT", "/w", None, "MSG", model="sonnet", add_dirs=["/a"])
 
 
+@pytest.mark.parametrize("picked,want", [("opus", "sonnet"), ("haiku", "haiku")])
+def test_headless_low_quota_takes_the_cheaper_model_and_no_advisor(monkeypatch, tmp_path, picked, want):
+    helper = tmp_path / "quota.py"
+    helper.write_text('def cheaper(job):\n    return ("sonnet", "medium") if job == "openstudy" else None\n',
+                      encoding="utf-8")
+    monkeypatch.setenv("STUDY_QUOTA_HELPER", str(helper))
+    monkeypatch.setenv("STUDY_ADVISOR", "fable")
+    monkeypatch.setattr(m, "ENGINE", "claude")
+    argv, _ = m._backend_headless("PROMPT", "/w", None, "MSG", model=picked, persist=False)
+    assert argv[argv.index("--model") + 1] == want and "--advisor" not in argv
+    helper.write_text("def cheaper(job):\n    raise OSError\n", encoding="utf-8")
+    argv, _ = m._backend_headless("PROMPT", "/w", None, "MSG", model=picked, persist=False)
+    assert argv[argv.index("--model") + 1] == picked and "--advisor" in argv
+
+
 @pytest.mark.parametrize("bearer", ["BEARERX", None])
 def test_headless_advisor_only_when_the_variable_names_a_model(monkeypatch, tmp_path, bearer):
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))

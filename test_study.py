@@ -1460,6 +1460,23 @@ def test_gemini_models_and_effort(tmp_path, monkeypatch):
     assert m._current_model() == m.AGY_DEFAULT_MODEL
 
 
+def test_gemini_budget_helper_moves_the_model(tmp_path, monkeypatch):
+    ws, _ = _agy_argv(tmp_path, monkeypatch)
+    helper = tmp_path / "budget.py"
+    helper.write_text("def pick(model, effort):\n"
+                      "    return ('cheap-low', 'low') if model.startswith('gemini') else (model, effort)\n")
+    monkeypatch.setenv("STUDY_AGY_BUDGET_HELPER", str(helper))
+    m._set_model("gemini"); m._set_effort("xhigh")
+    a = m._backend_launch("p", ws)
+    assert a[a.index("--model") + 1] == "cheap-low" and a[a.index("--effort") + 1] == "low"
+    m._set_model("standard")                                 # agy's own model counts as Gemini
+    a = m._backend_launch("p", ws)
+    assert a[a.index("--model") + 1] == "cheap-low"
+    helper.write_text("def pick(model, effort):\n    raise OSError('offline')\n")
+    a = m._backend_launch("p", ws)                           # a failing helper changes nothing
+    assert "--model" not in a
+
+
 def test_gemini_opening_message_uses_dash_i(monkeypatch):
     monkeypatch.setattr(m, "ENGINE", "gemini")
     assert m._opening_args("hallo") == ["-i", "hallo"]

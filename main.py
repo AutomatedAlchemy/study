@@ -91,6 +91,7 @@ if "--advertise" in sys.argv:
 
 import argparse
 import copy
+import importlib.util
 import platform
 import re
 import shlex
@@ -716,13 +717,19 @@ def _backend_launch(prompt: str, workdir: str, *, dry: bool = False,
             "--add-dir", session_dir,
         ]
         model = _select_model()
+        flags = []
         if model != AGY_STANDARD:
-            argv += ["--model", _AGY_MODEL_IDS.get(model, model)]
+            flags = ["--model", _AGY_MODEL_IDS.get(model, model)]
             if model in _AGY_MODEL_IDS:
                 if model in _GEMINI_ALIASES and effort == "max":
                     effort = "xhigh"
-                argv += ["--effort", effort]
-        return argv
+                flags += ["--effort", effort]
+        # agy's own standard model counts as a Gemini model for the budget rule.
+        asked = (flags[1] if flags else "gemini", effort)
+        picked = _agy_budget_pick(*asked)
+        if picked != asked:
+            flags = ["--model", picked[0], "--effort", picked[1]]
+        return argv + flags
     instructions = [_prompt_file(prompt)]
     course_md = Path(workdir) / "CLAUDE.md"
     if course_md.is_file():
@@ -800,6 +807,43 @@ def _unattended_refusal() -> str:
 _HEADLESS_CONFINE = ("--restricted",)
 
 
+def _low_quota_model() -> "str | None":
+    """The model unattended runs go to while the weekly quota is low, else None. The rule is an
+    optional helper, `tools/_shared/claude_budget.py` next to this checkout's folder
+    (`$STUDY_QUOTA_HELPER` names another file), asked for the job `openstudy`. Without the
+    file, or when it fails, nothing changes."""
+    path = Path(_env("QUOTA_HELPER", str(SCRIPT_DIR.parent.parent / "tools" / "_shared" / "claude_budget.py")))
+    if not path.is_file():
+        return None
+    try:
+        spec = importlib.util.spec_from_file_location("study_quota_helper", path)
+        helper = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(helper)
+        pick = helper.cheaper("openstudy")
+    except Exception as exc:  # noqa: BLE001  an unknown quota must not stop a run
+        print(f"Kontingent nicht geprüft ({type(exc).__name__})", file=sys.stderr)
+        return None
+    return pick[0] if pick else None
+
+
+def _agy_budget_pick(model: str, effort: str) -> "tuple[str, str]":
+    """Model and effort of an agy run under the optional Gemini budget rule: the helper
+    `tools/_shared/agy_budget.py` next to this checkout's folder (`$STUDY_AGY_BUDGET_HELPER`
+    names another file) moves Gemini models to a cheaper one while the weekly Gemini limit
+    is low. Without the file, or when it fails, nothing changes."""
+    path = Path(_env("AGY_BUDGET_HELPER", str(SCRIPT_DIR.parent.parent / "tools" / "_shared" / "agy_budget.py")))
+    if not path.is_file():
+        return model, effort
+    try:
+        spec = importlib.util.spec_from_file_location("study_agy_budget_helper", path)
+        helper = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(helper)
+        return tuple(helper.pick(model, effort))
+    except Exception as exc:  # noqa: BLE001  an unknown budget must not stop a session
+        print(f"Gemini-Kontingent nicht geprüft ({type(exc).__name__})", file=sys.stderr)
+        return model, effort
+
+
 def _backend_headless(prompt: str, workdir: str, bearer: "str | None", message: str, *,
                       model: "str | None" = None, effort: "str | None" = None,
                       budget: "float | None" = None,
@@ -814,7 +858,8 @@ def _backend_headless(prompt: str, workdir: str, bearer: "str | None", message: 
     file shows as a placeholder. `bearer` None is a run that writes feed cards only: it
     gets no board server and no board tool. `$STUDY_ADVISOR` names a model for Claude Code's
     advisor (`--advisor`): `--restricted` drops the user's own `advisorModel`. The cost cap
-    counts the advisor's tokens too.
+    counts the advisor's tokens too. While the weekly quota is low (`_low_quota_model`), the run
+    takes that model instead (haiku stays haiku) and gets no advisor.
 
     Any other engine is refused (`_unattended_refusal`). For opencode: its `--auto` approves every
     tool not denied, and there is no way to load only the MCP servers the run needs.
@@ -824,6 +869,9 @@ def _backend_headless(prompt: str, workdir: str, bearer: "str | None", message: 
     model = model or _select_model()
     effort_args = ["--effort", effort] if effort else []
     advisor = os.environ.get("STUDY_ADVISOR", "").strip()
+    low = _low_quota_model()
+    if low:
+        model, advisor = (model if "haiku" in model else low), ""
     if advisor:
         effort_args += ["--advisor", advisor]
     if bearer is None:
