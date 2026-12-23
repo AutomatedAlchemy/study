@@ -111,7 +111,7 @@ The study procedure — *which* sheets to open, the Häppchen rotation, the topi
 order — lives canonically in each **workspace's** `CLAUDE.md`. This launcher must
 never re-encode it.
 
-`test_studyclaude.py` enforces this: the prompt-assembly tests assert that concrete
+`test_study.py` enforces this: the prompt-assembly tests assert that concrete
 take-in-sheet filenames never appear in the assembled prompt. If you find yourself
 adding a file list to `_assemble_prompt`, the change belongs in the workspace
 template instead.
@@ -696,7 +696,7 @@ build may still carry a model this one does not know, and that value falls back 
 | `templates/systemd/*` | timer and service templates for the four phases, the alternative to `--jobs-install`; not installed by the launcher |
 | `test_wochenvorbereitung.py` | offline tests for that mode |
 | `test_nachtjobs.py` | offline tests for the switches, the status files, the jobs page and the schedule |
-| `test_studyclaude.py` | offline tests — behaviour only, no network, no launch |
+| `test_study.py` | offline tests — behaviour only, no network, no launch |
 | `requirements.txt` | empty by design; stdlib only |
 
 ## Wochenvorbereitung: unattended, script collects, model reads, script writes
