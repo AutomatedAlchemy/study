@@ -3895,6 +3895,8 @@ def _jobs_page(stdscr, C, data: dict) -> str:
             phase = key.partition(":")[2]
             value = _text_input(stdscr, C, f"{nachtjobs.JOBS[phase][0]} · Uhrzeit", "Start um HH:MM",
                                 cfg.zeiten[phase], "Enter = speichern · Esc = zurück")
+            if stdscr is not None:
+                stdscr.erase()          # the list only draws its own box
             if value is None:
                 continue
         try:

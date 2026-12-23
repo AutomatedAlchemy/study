@@ -343,6 +343,21 @@ def test_a_time_is_checked_and_set_from_the_page(env, monkeypatch):
     assert run(monkeypatch, "--set-wochenvorbereitung", "zeit:beginn", "08:00") == 1
 
 
+def test_the_list_is_drawn_on_a_clean_screen_after_a_time_entry(env, monkeypatch):
+    setup(env, runner={"id": nachtjobs.machine_id(), "name": "pc"})
+    calls = []
+
+    class Screen:
+        def erase(self):
+            calls.append("erase")
+    at = next(i for i, r in enumerate(nachtjobs.page(m._jobs_load(), m._wv_now())) if r[0] == "zeit:abend")
+    picks = iter([at, None])
+    monkeypatch.setattr(m, "_text_input", lambda *a, **k: calls.append("entry"))      # Esc
+    monkeypatch.setattr(m, "_tui_pick", lambda *a, **k: calls.append("list") or next(picks))
+    assert m._jobs_page(Screen(), None, m._load_registry()) == ""
+    assert calls == ["list", "entry", "erase", "list"]
+
+
 def test_the_state_folder_ignores_xdg_state_home(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "elsewhere"))      # cron does not know it
