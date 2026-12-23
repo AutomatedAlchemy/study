@@ -4711,7 +4711,7 @@ def _wv_prompt() -> str:
 
 
 def _wv_log(text: str) -> None:
-    base = Path(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")) / "study"
+    base = _jobs_folder()
     try:
         base.mkdir(parents=True, exist_ok=True)
         with open(_env("WV_LOG") or base / "wochenvorbereitung.log", "a", encoding="utf-8") as fh:
@@ -5078,7 +5078,9 @@ def _wv_muster_cards(cfg: "wv.Config", now: datetime, feed: str, dry_run: bool,
 
 
 def _jobs_folder() -> Path:
-    return Path(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")) / "study"
+    """State of the night jobs. It ignores XDG_STATE_HOME: cron does not know that variable, and the cron run,
+    --jobs-install and --jobs-warten have to use the same folder."""
+    return Path(os.path.expanduser("~/.local/state")) / "study"
 
 
 def _jobs_runtime_dir() -> Path:

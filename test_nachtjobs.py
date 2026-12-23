@@ -343,9 +343,14 @@ def test_a_time_is_checked_and_set_from_the_page(env, monkeypatch):
     assert run(monkeypatch, "--set-wochenvorbereitung", "zeit:beginn", "08:00") == 1
 
 
+def test_the_state_folder_ignores_xdg_state_home(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "elsewhere"))      # cron does not know it
+    assert m._jobs_folder() == tmp_path / ".local" / "state" / "study"
+
+
 def test_install_sets_the_runner_and_skips_what_ran_today(env, tmp_path, monkeypatch, capsys):
     setup(env)
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
     monkeypatch.setenv("STUDY_WV_NOW", "2026-12-20T14:00:00")
     lines = []
 

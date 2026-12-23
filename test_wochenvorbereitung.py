@@ -86,7 +86,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("STUDY_ROOT", str(tmp_path))
     monkeypatch.setenv("STUDY_CONFIG_DIR", str(tmp_path / "cfg"))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdgstate"))
+    monkeypatch.setattr(m, "_jobs_folder", lambda: tmp_path / "jobstate" / "study")
     monkeypatch.delenv("STUDY_FEED_DIR", raising=False)
     monkeypatch.setenv("STUDY_WV_NOW", "2026-11-21T07:00:00")     # a Saturday
     (tmp_path / "registry.json").write_text(json.dumps({**registry(tmp_path), "migrated": True}),
