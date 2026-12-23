@@ -5,7 +5,8 @@ Description=study Wochenvorbereitung (morgen)
 
 [Service]
 Type=oneshot
-# flock: one run at a time. The engine login (Claude Code token) comes from
+# flock: one run at a time. @LOCK_FILE@ is ~/.local/state/study/study-wochenvorbereitung.lock
+# (or $XDG_STATE_HOME/study/...), the same lock as the own schedule. The engine login (Claude Code token) comes from
 # the environment file, which is outside the synced tree and has mode 600. The engine
 # is claude: the run refuses to start under opencode.
 EnvironmentFile=@ENGINE_ENV_FILE@

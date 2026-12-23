@@ -5086,8 +5086,10 @@ def _jobs_runtime_dir() -> Path:
 
 
 def _jobs_lock() -> Path:
-    """The lock of all phases; templates/systemd uses the same file."""
-    return _jobs_runtime_dir() / "study-wochenvorbereitung.lock"
+    """The lock of all phases, at a path that does not change with a login or logout.
+
+    templates/systemd uses the same file as @LOCK_FILE@."""
+    return _jobs_folder() / "study-wochenvorbereitung.lock"
 
 
 def _jobs_load() -> "wv.Config":

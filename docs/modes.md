@@ -203,7 +203,9 @@ line, which calls `--jobs-tick` every five minutes. `--jobs-remove` ends that.
   failed or that the schedule does not run. It waits up to 4 hours per phase and not for a start
   that is further away.
 - `templates/systemd/` has timers for the same phases if you prefer them. Use one of the two: with
-  both, the phases run twice.
+  both, the phases run twice. The timers use their own times (`woche` Saturday 07:00, `morgen`
+  daily 05:30), not the ones in the table above. Set `@LOCK_FILE@` to
+  `~/.local/state/study/study-wochenvorbereitung.lock`, the lock of the own schedule.
 
 A file counts as new when its `file_history` timestamp in the material folder's
 `METADATA.md` is later than the stored one. When nothing is new, no model runs. When the
