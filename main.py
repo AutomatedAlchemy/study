@@ -3807,6 +3807,7 @@ def _menu_loop(stdscr, data: dict, backend_from: "str | None" = None):
                     and not _is_saved_row(rows[idx])):
                 default = rows[idx]
                 data["default"] = default  # persisted by the caller
+                auto = (_SAVED_PREFIX + due["name"]) if due else default
         elif ch in (ord("x"), curses.KEY_DC) and _is_saved_row(rows[idx]):
             _delete_mode(data, rows[idx][len(_SAVED_PREFIX):])
             rows = _menu_rows(workspaces, [m["name"] for m in _saved_modes(data)])
@@ -4229,6 +4230,7 @@ def _menu_loop_tui(stdscr, data: dict):
                 auto = (_SAVED_PREFIX + due["name"]) if due else default
             elif row not in (_ADD_SENTINEL, _CUSTOM_SENTINEL, _GAERTNER_SENTINEL, _TUI_QUIT):
                 default = data["default"] = row                                 # persisted by the caller
+                auto = (_SAVED_PREFIX + due["name"]) if due else default
         elif verb == "delete":
             if mode:
                 _delete_mode(data, mode["name"])

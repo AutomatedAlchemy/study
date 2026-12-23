@@ -2027,6 +2027,26 @@ def test_mode_builder_asks_first_and_the_session_saves(tmp_path, monkeypatch, sp
 
 
 
+@pytest.mark.parametrize("loop", ["_menu_loop", "_menu_loop_tui"])
+def test_a_new_default_leaves_no_start_mark_on_the_old_one(tmp_path, monkeypatch, loop):
+    import collections
+    a, b = str(tmp_path / "a"), str(tmp_path / "b")
+    monkeypatch.setattr(curses, "curs_set", lambda _: None)
+    monkeypatch.setattr(m, "_init_colors", lambda: collections.defaultdict(int))
+    monkeypatch.setattr(m, "_available_models", lambda full=False: ["opus", "sonnet"])
+    monkeypatch.setattr(m, "_exam_banner_lines", lambda: [])
+    monkeypatch.setattr(m, "_detect_backends", lambda: {"opencode": True, "claude": True, "gemini": False})
+    monkeypatch.setattr(m, "ENGINE", "claude")
+    monkeypatch.setattr(m.time, "monotonic", lambda: 0.0)
+    menu = {"workspaces": [a, b], "default": a, "saved_modes": []}
+    screen = MockCursesScreen([curses.KEY_DOWN, ord("d"), 27, ord("q"), ord("q")], (60, 120))
+    getattr(m, loop)(screen, menu)
+    assert menu["default"] == b
+    text = [line for _, _, line, _ in screen.rendered_lines]
+    assert any("★ Standard" in line for line in text)
+    assert not any("startet heute zuerst" in line for line in text)
+
+
 def test_tui_menu_gives_the_same_results_without_letter_keys(tmp_path, monkeypatch):
     import collections
     a, b = str(tmp_path / "a"), str(tmp_path / "b")
